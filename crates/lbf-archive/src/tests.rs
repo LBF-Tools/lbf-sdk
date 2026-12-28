@@ -97,3 +97,50 @@ fn smart_extract_rules() {
     assert_eq!(smart_dest(Path::new("C:\\dl\\x.tar.gz"), &[e("x/1"), e("x/2")], p), PathBuf::from("C:\\dl"));
     assert_eq!(smart_dest(Path::new("C:\\dl\\one.zip"), &[e("only.txt")], p), PathBuf::from("C:\\dl"));
 }
+
+#[test]
+fn reads_single_files_in_any_order() {
+    for fmt in [Format::Zip, Format::SevenZ, Format::Tar] {
+        let r = tmp(&format!("reader-{}", fmt.extension()));
+        let src = tree(&r);
+        // A name that says nothing about the format (comic books: .cbz, .cb7, .cbt).
+        let arc = r.join("book.cbx");
+        create(std::slice::from_ref(&src), &arc, fmt, None, &mut |_, _| true).unwrap();
+        assert_eq!(detect(&arc), Some(fmt));
+        let mut rd = Reader::open(&arc, None).unwrap();
+        let files: Vec<(usize, String)> = rd.entries().iter().enumerate().filter(|(_, e)| !e.is_dir).map(|(i, e)| (i, e.name.clone())).collect();
+        assert_eq!(files.len(), 3, "{fmt:?}");
+        for (i, name) in files.iter().chain(files.iter().rev()) {
+            let want = std::fs::read(r.join(name)).unwrap();
+            // A short read must not spoil the full one after it.
+            assert_eq!(rd.read_start(*i, 4).unwrap(), want[..4], "{fmt:?} {name}");
+            assert_eq!(rd.read(*i, 1 << 20).unwrap(), want, "{fmt:?} {name}");
+        }
+        let big = files.iter().find(|(_, n)| n.ends_with("big.bin")).unwrap().0;
+        assert!(matches!(rd.read(big, 1000), Err(Error::Unsupported(_))), "{fmt:?}");
+        assert!(rd.read(999, 1000).is_err());
+        let _ = std::fs::remove_dir_all(&r);
+    }
+}
+
+#[test]
+fn reader_passwords_and_stream_formats() {
+    let r = tmp("reader-pw");
+    let src = tree(&r);
+    for fmt in [Format::Zip, Format::SevenZ] {
+        let arc = r.join(format!("s.{}", fmt.extension()));
+        create(std::slice::from_ref(&src), &arc, fmt, Some("رمز-123"), &mut |_, _| true).unwrap();
+        let locked = Reader::open(&arc, None).and_then(|mut x| {
+            let i = x.entries().iter().position(|e| e.name.ends_with("readme.txt")).unwrap();
+            x.read(i, 1000)
+        });
+        assert!(matches!(locked, Err(Error::NeedPassword) | Err(Error::WrongPassword)), "{fmt:?}: {locked:?}");
+        let mut x = Reader::open(&arc, Some("رمز-123")).unwrap();
+        let i = x.entries().iter().position(|e| e.name.ends_with("readme.txt")).unwrap();
+        assert_eq!(x.read(i, 1000).unwrap(), b"hello");
+    }
+    let gz = r.join("s.tar.gz");
+    create(std::slice::from_ref(&src), &gz, Format::TarGz, None, &mut |_, _| true).unwrap();
+    assert!(matches!(Reader::open(&gz, None), Err(Error::Unsupported(_))));
+    let _ = std::fs::remove_dir_all(&r);
+}

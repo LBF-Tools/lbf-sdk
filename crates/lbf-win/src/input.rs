@@ -24,3 +24,15 @@ pub fn send_paste() -> bool {
     // SAFETY: well-formed INPUT array.
     unsafe { SendInput(&seq, std::mem::size_of::<INPUT>() as i32) as usize == seq.len() }
 }
+
+/// Passes a Ctrl+V that a hotkey took on to the foreground window. While Ctrl is still held only V is sent, so the
+/// next V press is again Ctrl+V.
+pub fn resend_paste() -> bool {
+    // SAFETY: plain key-state query.
+    if unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) } >= 0 {
+        return send_paste();
+    }
+    let seq = [key(VK_V, false), key(VK_V, true)];
+    // SAFETY: well-formed INPUT array.
+    unsafe { SendInput(&seq, std::mem::size_of::<INPUT>() as i32) as usize == seq.len() }
+}

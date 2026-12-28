@@ -6,6 +6,9 @@
 
 #[cfg(feature = "anim")]
 mod anim;
+mod color;
+
+pub use color::{ColorTarget, is_srgb};
 
 use std::path::Path;
 use windows::Win32::Foundation::GENERIC_READ;
@@ -59,6 +62,66 @@ fn transform_for(orientation: u16) -> WICBitmapTransformOptions {
     }
 }
 
+/// Where a picture comes from.
+#[derive(Clone, Copy)]
+pub enum Source<'a> {
+    File(&'a Path),
+    /// A whole file held in memory (a page of a comic book, a picture inside an e-mail).
+    Bytes(&'a [u8]),
+}
+
+impl Source<'_> {
+    /// Opens a WIC decoder. The second value is the memory the decoder reads from: keep it until the decoder is gone.
+    fn decoder(&self, factory: &IWICImagingFactory) -> windows::core::Result<(IWICBitmapDecoder, Option<Vec<u8>>)> {
+        // SAFETY: the path outlives the call; the caller keeps the memory block (its address does not change when moved).
+        unsafe {
+            match self {
+                Source::File(p) => {
+                    let w = lbf_win::wide::wide_path(p);
+                    Ok((factory.CreateDecoderFromFilename(windows::core::PCWSTR(w.as_ptr()), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?, None))
+                }
+                Source::Bytes(b) => {
+                    let data = b.to_vec();
+                    let stream = factory.CreateStream()?;
+                    stream.InitializeFromMemory(&data)?;
+                    Ok((factory.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?, Some(data)))
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "anim")]
+    fn kind(&self) -> anim::Kind {
+        match self {
+            Source::File(p) => anim::sniff_file(p),
+            Source::Bytes(b) => anim::sniff(b),
+        }
+    }
+
+    #[cfg(feature = "anim")]
+    fn bytes(&self) -> std::io::Result<std::borrow::Cow<'_, [u8]>> {
+        Ok(match self {
+            Source::File(p) => std::fs::read(p)?.into(),
+            Source::Bytes(b) => (*b).into(),
+        })
+    }
+}
+
+/// How to decode.
+#[derive(Clone, Copy)]
+pub struct Options<'a> {
+    /// The picture is scaled down to fit inside `max_w` × `max_h`.
+    pub max_w: u32,
+    pub max_h: u32,
+    /// Convert colours for this screen; None leaves the pixel values as they are in the file.
+    pub color: Option<&'a ColorTarget>,
+}
+
+fn wic() -> Result<IWICImagingFactory, String> {
+    // SAFETY: plain COM activation.
+    unsafe { CoCreateInstance(&CLSID_WICImagingFactory2, None, CLSCTX_INPROC_SERVER).map_err(|e| e.message()) }
+}
+
 /// Decodes `path`, downscaling so that neither side exceeds `max_side`.
 pub fn decode(path: &Path, max_side: u32) -> Result<Image, String> {
     decode_box(path, max_side, max_side)
@@ -66,21 +129,24 @@ pub fn decode(path: &Path, max_side: u32) -> Result<Image, String> {
 
 /// Decodes `path` to fit inside `max_w` × `max_h` (tall strips keep their full width).
 pub fn decode_box(path: &Path, max_w: u32, max_h: u32) -> Result<Image, String> {
-    let wpath = lbf_win::wide::wide_path(path);
-    // SAFETY: standard WIC pipeline; all interfaces are local to this call.
-    let r = unsafe {
-        let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory2, None, CLSCTX_INPROC_SERVER).map_err(|e| e.message())?;
-        factory
-            .CreateDecoderFromFilename(windows::core::PCWSTR(wpath.as_ptr()), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)
-            .map_err(|e| e.message())
-            .and_then(|d| decode_from(&factory, &d, max_w, max_h))
-    };
+    decode_with(Source::File(path), &Options { max_w, max_h, color: None })
+}
+
+/// Decodes an image held in memory (e.g. a picture inside an e-mail).
+pub fn decode_bytes(bytes: &[u8], max_side: u32) -> Result<Image, String> {
+    decode_with(Source::Bytes(bytes), &Options { max_w: max_side, max_h: max_side, color: None })
+}
+
+/// Decodes a picture: scaled to fit, EXIF orientation applied, colours converted if asked.
+pub fn decode_with(src: Source, opts: &Options) -> Result<Image, String> {
+    let factory = wic()?;
+    let r = src.decoder(&factory).map_err(|e| e.message()).and_then(|(d, _data)| decode_from(&factory, &d, opts));
     #[cfg(feature = "anim")]
     if let Err(e) = &r
-        && matches!(anim::sniff_file(path), anim::Kind::Webp | anim::Kind::AnimatedWebp)
+        && matches!(src.kind(), anim::Kind::Webp | anim::Kind::AnimatedWebp)
     {
-        let bytes = std::fs::read(path).map_err(|_| e.clone())?;
-        return webp_fallback(&bytes, max_w, max_h).map_err(|_| e.clone());
+        let bytes = src.bytes().map_err(|_| e.clone())?;
+        return webp_fallback(&bytes, opts.max_w, opts.max_h).map_err(|_| e.clone());
     }
     r
 }
@@ -109,28 +175,6 @@ fn from_pixels(w: u32, h: u32, px: Vec<u8>, max_w: u32, max_h: u32) -> Result<Im
         let mut pixels = vec![0u8; (nw * nh * 4) as usize];
         scaler.CopyPixels(std::ptr::null(), nw * 4, &mut pixels).map_err(|e| e.message())?;
         Ok(Image { width: nw, height: nh, pixels, orig_width: w, orig_height: h })
-    }
-}
-
-/// Decodes an image held in memory (e.g. a picture inside an e-mail).
-pub fn decode_bytes(bytes: &[u8], max_side: u32) -> Result<Image, String> {
-    // SAFETY: the WIC stream reads from `data`, which outlives every use of the decoder.
-    unsafe {
-        let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory2, None, CLSCTX_INPROC_SERVER).map_err(|e| e.message())?;
-        let data = bytes.to_vec();
-        let stream = factory.CreateStream().map_err(|e| e.message())?;
-        stream.InitializeFromMemory(&data).map_err(|e| e.message())?;
-        let r = factory
-            .CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)
-            .map_err(|e| e.message())
-            .and_then(|d| decode_from(&factory, &d, max_side, max_side));
-        #[cfg(feature = "anim")]
-        if let Err(e) = &r
-            && matches!(anim::sniff(bytes), anim::Kind::Webp | anim::Kind::AnimatedWebp)
-        {
-            return webp_fallback(bytes, max_side, max_side).map_err(|_| e.clone());
-        }
-        r
     }
 }
 
@@ -178,7 +222,8 @@ pub fn encode_png(width: u32, height: u32, bgra: &[u8]) -> Result<Vec<u8>, Strin
 }
 
 /// The rest of the pipeline once a decoder exists: scaling, EXIF rotation, PBGRA conversion.
-fn decode_from(factory: &IWICImagingFactory, decoder: &IWICBitmapDecoder, max_w: u32, max_h: u32) -> Result<Image, String> {
+fn decode_from(factory: &IWICImagingFactory, decoder: &IWICBitmapDecoder, opts: &Options) -> Result<Image, String> {
+    let (max_w, max_h) = (opts.max_w, opts.max_h);
     // SAFETY: standard WIC pipeline; all interfaces are local to this call.
     unsafe {
         let frame = decoder.GetFrame(0).map_err(|e| e.message())?;
@@ -199,6 +244,9 @@ fn decode_from(factory: &IWICImagingFactory, decoder: &IWICBitmapDecoder, max_w:
             rot.Initialize(&source, t).map_err(|e| e.message())?;
             source = rot.cast().map_err(|e| e.message())?;
         }
+        if let Some(converted) = opts.color.and_then(|c| color::convert(factory, &frame, &source, c)) {
+            source = converted;
+        }
         let conv = factory.CreateFormatConverter().map_err(|e| e.message())?;
         conv.Initialize(&source, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom).map_err(|e| e.message())?;
         conv.GetSize(&mut w, &mut h).map_err(|e| e.message())?;
@@ -213,11 +261,15 @@ fn decode_from(factory: &IWICImagingFactory, decoder: &IWICBitmapDecoder, max_w:
 
 /// Pixel size and EXIF "date taken" (`YYYY:MM:DD HH:MM:SS`) without decoding pixels.
 pub fn info(path: &Path) -> Option<(u32, u32, Option<String>)> {
-    let wpath = lbf_win::wide::wide_path(path);
+    info_of(Source::File(path))
+}
+
+/// [`info`] for any source; the beginning of a file is usually enough.
+pub fn info_of(src: Source) -> Option<(u32, u32, Option<String>)> {
+    let factory = wic().ok()?;
+    let (dec, _data) = src.decoder(&factory).ok()?;
     // SAFETY: WIC calls with valid arguments; interfaces are local.
     unsafe {
-        let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory2, None, CLSCTX_INPROC_SERVER).ok()?;
-        let dec = factory.CreateDecoderFromFilename(windows::core::PCWSTR(wpath.as_ptr()), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand).ok()?;
         let frame = dec.GetFrame(0).ok()?;
         let (mut w, mut h) = (0, 0);
         frame.GetSize(&mut w, &mut h).ok()?;
@@ -318,20 +370,22 @@ fn meta_u32(r: &IWICMetadataQueryReader, name: &str) -> Option<u32> {
 /// transparency, delays and disposal. Empty when the file has one frame, or when it is larger than `max_side` (shown
 /// still). Stops adding frames past `max_bytes` of pixels.
 pub fn decode_frames(path: &Path, max_side: u32, max_bytes: usize) -> Result<Vec<Frame>, String> {
+    decode_frames_of(Source::File(path), max_side, max_bytes)
+}
+
+/// [`decode_frames`] for any source.
+pub fn decode_frames_of(src: Source, max_side: u32, max_bytes: usize) -> Result<Vec<Frame>, String> {
     #[cfg(feature = "anim")]
-    match anim::sniff_file(path) {
-        anim::Kind::Apng => return anim::apng_frames(&std::fs::read(path).map_err(|e| e.to_string())?, max_side, max_bytes),
-        anim::Kind::AnimatedWebp => return anim::webp_frames(&std::fs::read(path).map_err(|e| e.to_string())?, max_side, max_bytes),
+    match src.kind() {
+        anim::Kind::Apng => return anim::apng_frames(&src.bytes().map_err(|e| e.to_string())?, max_side, max_bytes),
+        anim::Kind::AnimatedWebp => return anim::webp_frames(&src.bytes().map_err(|e| e.to_string())?, max_side, max_bytes),
         anim::Kind::Webp => return Ok(vec![]),
         anim::Kind::Other => {}
     }
-    let wpath = lbf_win::wide::wide_path(path);
+    let factory = wic()?;
+    let (dec, _data) = src.decoder(&factory).map_err(|e| e.message())?;
     // SAFETY: standard WIC pipeline; interfaces and buffers are local.
     unsafe {
-        let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory2, None, CLSCTX_INPROC_SERVER).map_err(|e| e.message())?;
-        let dec = factory
-            .CreateDecoderFromFilename(windows::core::PCWSTR(wpath.as_ptr()), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)
-            .map_err(|e| e.message())?;
         let count = dec.GetFrameCount().map_err(|e| e.message())?;
         if count < 2 {
             return Ok(vec![]);

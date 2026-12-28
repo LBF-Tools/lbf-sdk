@@ -13,11 +13,11 @@ Shared Rust crates for [LBF Tools](https://github.com/LBF-Tools) — light, blaz
 | `lbf-shell` | Explorer integration: COM in-proc server helpers, data objects, preview handlers, per-user registration, default-app onboarding |
 | `lbf-editor` | Scintilla + Lexilla (vendored, statically linked) with a small Rust wrapper |
 | `lbf-calendar` | Solar Hijri, tabular Islamic and Gregorian calendars with English/Persian names |
-| `lbf-imaging` | WIC decoding (stills, boxes, memory, GIF frames), PNG encoding; feature `anim`: APNG/WebP frames and a WebP fallback |
+| `lbf-imaging` | WIC decoding (stills, boxes, memory, GIF frames), PNG encoding, colour management; feature `anim`: APNG/WebP frames and a WebP fallback |
 | `lbf-ocr` | Text recognition with the built-in Windows OCR engine; clipboard DIB pixels |
 | `lbf-richdoc` | Safe rich documents for RichEdit: HTML and Markdown read into paragraphs, written as RTF, with pictures |
 | `lbf-calc-core` | Expression calculator: exact decimals, units, bases, calendar date maths |
-| `lbf-archive` | List, extract and create zip / 7z / tar(.gz/.xz/.zst) / cab / lzh archives |
+| `lbf-archive` | List, extract and create zip / 7z / tar(.gz/.xz/.zst) / cab / lzh archives; read single files in any order |
 | `lbf-ipc` | Versioned cross-tool protocols over local, per-user named pipes |
 | `lbf-build` | Build-script helper: manifest (PMv2, Common Controls v6, UTF-8, segment heap), icon, version info |
 | `lbf-bench` | Dev tool: performance budgets (start time, idle memory, size), window screenshots, icon generation |

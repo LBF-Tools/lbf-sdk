@@ -346,6 +346,8 @@ unsafe extern "system" fn nav_subclass(hwnd: HWND, umsg: u32, wparam: WPARAM, lp
                 let vk = wparam.0 as u32;
                 let empty = GetWindowTextLengthW(hwnd) == 0;
                 let forward = matches!(vk, 0x26 | 0x28 | 0x21 | 0x22 | 0x0D | 0x1B | 0x5D)
+                    // Insert alone; Ctrl+Insert and Shift+Insert are the edit box's copy and paste.
+                    || (vk == 0x2D && !ctrl && !shift)
                     || (vk == 0x79 && shift)
                     || (vk == 0x2E && empty)
                     || (ctrl && (0x41..=0x5A).contains(&vk) && !matches!(vk, 0x41 | 0x43 | 0x56 | 0x58 | 0x5A));

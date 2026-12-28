@@ -90,20 +90,33 @@ pub fn name_and_tip(parent: HWND, buttons: &[(HWND, &str, String)], icon_size: i
     name_and_tip_styled(parent, &styled, icon_size);
 }
 
+/// Shows `icon` on a button and gives it a name for screen readers. The caller keeps the icon, so buttons that come
+/// and go can share one.
+pub fn set_icon(button: HWND, icon: HICON, name: &str) {
+    // SAFETY: style, image and text of a button of ours; the string outlives the call.
+    unsafe {
+        let st = GetWindowLongW(button, GWL_STYLE) as u32 | 0x40 /* BS_ICON */;
+        SetWindowLongW(button, GWL_STYLE, st as i32);
+        SendMessageW(button, BM_SETIMAGE, Some(WPARAM(IMAGE_ICON.0 as usize)), Some(LPARAM(icon.0 as isize)));
+        // The text is not shown (BS_ICON) but is what screen readers announce.
+        let w = lbf_win::wide(name);
+        let _ = SetWindowTextW(button, PCWSTR(w.as_ptr()));
+    }
+}
+
 /// [`name_and_tip`] with a drawing style per symbol.
 pub fn name_and_tip_styled(parent: HWND, buttons: &[(HWND, &str, Style, String)], icon_size: i32) {
     let fg = crate::theme::palette().fg;
     // SAFETY: window calls on our own controls; strings outlive each call; icons stay with the buttons.
     unsafe {
         for (h, symbol, style, name) in buttons {
-            if let Some(icon) = symbol_icon(symbol, icon_size, fg, *style) {
-                let st = GetWindowLongW(*h, GWL_STYLE) as u32 | 0x40 /* BS_ICON */;
-                SetWindowLongW(*h, GWL_STYLE, st as i32);
-                SendMessageW(*h, BM_SETIMAGE, Some(WPARAM(IMAGE_ICON.0 as usize)), Some(LPARAM(icon.0 as isize)));
+            match symbol_icon(symbol, icon_size, fg, *style) {
+                Some(icon) => set_icon(*h, icon, name),
+                None => {
+                    let w = lbf_win::wide(name);
+                    let _ = SetWindowTextW(*h, PCWSTR(w.as_ptr()));
+                }
             }
-            // The text is not shown (BS_ICON) but is what screen readers announce.
-            let w = lbf_win::wide(name);
-            let _ = SetWindowTextW(*h, PCWSTR(w.as_ptr()));
         }
         let Ok(tip) = CreateWindowExW(
             WINDOW_EX_STYLE(0),

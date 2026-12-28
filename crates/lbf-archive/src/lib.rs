@@ -8,6 +8,9 @@ use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
+mod reader;
+pub use reader::Reader;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
     Zip,
@@ -138,9 +141,8 @@ pub fn detect(path: &Path) -> Option<Format> {
     if let Some((_, f)) = by_name.iter().find(|(s, _)| name.ends_with(s)) {
         return Some(*f);
     }
-    let mut head = [0u8; 8];
-    let n = File::open(path).ok()?.read(&mut head).ok()?;
-    let h = &head[..n];
+    let mut h = Vec::with_capacity(512);
+    File::open(path).ok()?.take(512).read_to_end(&mut h).ok()?;
     if h.starts_with(b"PK\x03\x04") || h.starts_with(b"PK\x05\x06") {
         Some(Format::Zip)
     } else if h.starts_with(&[0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C]) {
@@ -153,6 +155,8 @@ pub fn detect(path: &Path) -> Option<Format> {
         Some(Format::Xz)
     } else if h.starts_with(&[0x28, 0xB5, 0x2F, 0xFD]) {
         Some(Format::Zst)
+    } else if h.get(257..262) == Some(b"ustar") {
+        Some(Format::Tar)
     } else {
         None
     }

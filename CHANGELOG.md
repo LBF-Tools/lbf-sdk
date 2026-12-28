@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased (after 0.1.0 on crates.io)
+
+- `lbf-archive`: `Reader` reads single files of an open zip, 7z or uncompressed tar in any order, in memory, with a size
+  limit; for 7z the files after the requested one are kept (32 MB), so reading in order does not decode a block again
+  each time. `detect` recognises tar by content (`.cbt`).
+- `lbf-imaging`: `Source` (file or memory) and `Options` with `decode_with`, `info_of`, `decode_frames_of`; the old
+  functions are unchanged. Colour management: `ColorTarget`, `is_srgb` (primaries and tone curve, any maker). A
+  24-megapixel P3 JPEG: 32 → 95 ms; sRGB on sRGB costs nothing.
+- `lbf-shell::defaults`: `FileType` and `*_with` functions for further file types with their own ProgID.
+- `lbf-ui`: `icons::set_icon` for buttons that come and go; `forward_nav_keys` also forwards Insert.
+- `lbf-win`: `input::resend_paste`.
+
 ## 0.1.0 — unreleased
 
 Initial crates: lbf-win, lbf-core, lbf-i18n, lbf-text, lbf-ui, lbf-digest, lbf-shell, lbf-build, lbf-bench; later

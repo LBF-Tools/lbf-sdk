@@ -8,6 +8,9 @@ license = "MIT AND HPND"
 authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
 links = "lbf_scintilla"
 
 [lints]
@@ -18,3 +21,8 @@ windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_Libr
 
 [build-dependencies]
 cc = { version = "1.2", features = ["parallel"] }
+
+[package.metadata.docs.rs]
+# Windows-only crate: document it for Windows.
+default-target = "x86_64-pc-windows-msvc"
+targets = []

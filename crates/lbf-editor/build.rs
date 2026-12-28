@@ -15,6 +15,10 @@ fn sources(dir: &str, skip: &[&str]) -> Vec<String> {
 }
 
 fn main() {
+    // docs.rs builds documentation on Linux: the C++ is not needed for that and cannot be compiled there.
+    if std::env::var_os("DOCS_RS").is_some() {
+        return;
+    }
     println!("cargo:rerun-if-changed=vendor");
     println!("cargo:rerun-if-changed=cpp");
     let mut b = cc::Build::new();

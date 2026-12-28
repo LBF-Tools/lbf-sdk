@@ -10,6 +10,9 @@ license = "MIT"
 authors = ["LBF Tools contributors"]
 repository = "https://github.com/LBF-Tools/lbf-sdk"
 homepage = "https://github.com/LBF-Tools"
+readme = "README.md"
+keywords = ["windows", "win32", "lbf-tools"]
+categories = ["os::windows-apis"]
 
 [workspace.dependencies]
 # internal (lockstep versions; path for development, version for publishing)

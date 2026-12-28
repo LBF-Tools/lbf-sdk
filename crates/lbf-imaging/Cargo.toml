@@ -8,6 +8,9 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [lints]
 workspace = true
@@ -22,3 +25,8 @@ lbf-win = { workspace = true }
 png = { version = "0.18", optional = true }
 image-webp = { version = "0.2", optional = true }
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Imaging", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Memory", "Win32_System_Variant"] }
+
+[package.metadata.docs.rs]
+# Windows-only crate: document it for Windows.
+default-target = "x86_64-pc-windows-msvc"
+targets = []

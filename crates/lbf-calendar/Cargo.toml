@@ -8,6 +8,14 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [lints]
 workspace = true
+
+[package.metadata.docs.rs]
+# Windows-only crate: document it for Windows.
+default-target = "x86_64-pc-windows-msvc"
+targets = []

@@ -1,0 +1,17 @@
+[package]
+name = "lbf-calc-core"
+description = "LBF Tools: expression calculator with exact decimals, units, bases and calendar date maths"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+lbf-calendar = { workspace = true }
+rust_decimal = { version = "1", default-features = false, features = ["std", "maths"] }

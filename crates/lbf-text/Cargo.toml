@@ -1,0 +1,18 @@
+[package]
+name = "lbf-text"
+description = "LBF Tools: script-aware search normalization, natural sort and digit handling"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+unicode-normalization = { workspace = true }
+encoding_rs = "0.8"
+chardetng = "1"

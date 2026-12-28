@@ -1,0 +1,70 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+authors = ["LBF Tools contributors"]
+repository = "https://github.com/LBF-Tools/lbf-sdk"
+homepage = "https://github.com/LBF-Tools"
+
+[workspace.dependencies]
+# internal (lockstep versions; path for development, version for publishing)
+lbf-win = { version = "0.1.0", path = "crates/lbf-win" }
+lbf-core = { version = "0.1.0", path = "crates/lbf-core" }
+lbf-i18n = { version = "0.1.0", path = "crates/lbf-i18n" }
+lbf-ui = { version = "0.1.0", path = "crates/lbf-ui" }
+lbf-digest = { version = "0.1.0", path = "crates/lbf-digest" }
+lbf-shell = { version = "0.1.0", path = "crates/lbf-shell" }
+lbf-text = { version = "0.1.0", path = "crates/lbf-text" }
+lbf-editor = { version = "0.1.0", path = "crates/lbf-editor" }
+lbf-calendar = { version = "0.1.0", path = "crates/lbf-calendar" }
+lbf-imaging = { version = "0.1.0", path = "crates/lbf-imaging" }
+lbf-richdoc = { version = "0.1.0", path = "crates/lbf-richdoc" }
+lbf-calc-core = { version = "0.1.0", path = "crates/lbf-calc-core" }
+lbf-archive = { version = "0.1.0", path = "crates/lbf-archive" }
+lbf-ipc = { version = "0.1.0", path = "crates/lbf-ipc" }
+lbf-ocr = { version = "0.1.0", path = "crates/lbf-ocr" }
+
+# external
+windows = "0.101"
+windows-core = "0.101"
+fluent-bundle = "0.16"
+unic-langid = "0.9"
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+serde_json = "1"
+blake3 = "1.8"
+sha2 = "0.11"
+sha1 = "0.11"
+md-5 = "0.11"
+crc32fast = "1.5"
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
+unicode-normalization = "0.1"
+winresource = "0.1"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "forbid"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "warn"
+
+# The internal crates are listed above for lockstep versioning even when no SDK member uses them.
+[workspace.lints.cargo]
+unused_workspace_dependencies = "allow"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+debug = "line-tables-only"
+
+# In-proc DLLs loaded into Explorer: a panic must never abort explorer.exe.
+[profile.release-shellext]
+inherits = "release"
+panic = "unwind"

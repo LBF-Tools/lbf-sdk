@@ -1,0 +1,21 @@
+[package]
+name = "lbf-richdoc"
+description = "LBF Tools: safe rich documents for RichEdit — HTML and Markdown read into paragraphs, written as RTF, with pictures"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+lbf-win = { workspace = true }
+lbf-ui = { workspace = true }
+lbf-imaging = { workspace = true }
+pulldown-cmark = { version = "0.13", default-features = false }
+windows-core = { workspace = true }
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_LibraryLoader", "Win32_System_Ole", "Win32_System_SystemServices", "Win32_UI_Controls", "Win32_UI_Controls_RichEdit", "Win32_UI_WindowsAndMessaging"] }

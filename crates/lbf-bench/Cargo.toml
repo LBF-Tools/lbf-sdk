@@ -1,0 +1,31 @@
+[package]
+name = "lbf-bench"
+description = "LBF Tools: performance-budget harness (cold start, idle memory, size), window screenshots and icon generation"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+lbf-win = { workspace = true }
+serde = { workspace = true }
+toml = { workspace = true }
+crc32fast = { workspace = true }
+miniz_oxide = "0.9"
+windows = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_Storage_Xps",
+  "Win32_System_ProcessStatus",
+  "Win32_System_Threading",
+  "Win32_UI_HiDpi",
+  "Win32_UI_Shell",
+  "Win32_System_Com",
+  "Win32_UI_WindowsAndMessaging",
+] }

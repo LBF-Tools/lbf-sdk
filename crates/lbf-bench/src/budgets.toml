@@ -1,0 +1,7 @@
+# cold_start_ms: launch (no args) -> capture overlay visible; the plan budget for the overlay is 120 ms.
+# idle_private_mb is measured by lbf-bench WITH the overlay open (it holds two screen-sized bitmaps),
+# so it scales with monitor size; resident tray memory is checked separately (plan: <= 8 MB).
+[startup]
+cold_start_ms = 120
+idle_private_mb = 48.0
+exe_size_mb = 2.0

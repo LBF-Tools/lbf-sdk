@@ -1,0 +1,20 @@
+[package]
+name = "lbf-editor"
+description = "LBF Tools: Scintilla + Lexilla (vendored, statically linked) with a small Rust wrapper"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT AND HPND"
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+links = "lbf_scintilla"
+
+[lints]
+workspace = true
+
+[dependencies]
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_UI_Controls", "Win32_UI_WindowsAndMessaging"] }
+
+[build-dependencies]
+cc = { version = "1.2", features = ["parallel"] }

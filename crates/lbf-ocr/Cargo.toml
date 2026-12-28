@@ -1,0 +1,20 @@
+[package]
+name = "lbf-ocr"
+description = "LBF Tools: text recognition with the built-in Windows OCR engine, and clipboard DIB pixels"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+windows = { workspace = true, features = ["Foundation", "Foundation_Collections", "Graphics_Imaging", "Media_Ocr", "Storage_Streams"] }
+
+[dev-dependencies]
+lbf-win = { workspace = true }
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi"] }

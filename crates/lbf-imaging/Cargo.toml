@@ -1,0 +1,24 @@
+[package]
+name = "lbf-imaging"
+description = "LBF Tools: image decoding through the Windows Imaging Component"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Animated PNG/WebP frames and a WebP still fallback (pure-Rust decoders, ~230 KB). Off by default so tools that
+# only show stills stay small; LBF View turns it on.
+anim = ["dep:png", "dep:image-webp"]
+
+[dependencies]
+lbf-win = { workspace = true }
+png = { version = "0.18", optional = true }
+image-webp = { version = "0.2", optional = true }
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Imaging", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Memory", "Win32_System_Variant"] }

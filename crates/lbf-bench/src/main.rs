@@ -6,12 +6,14 @@
 //! lbf-bench screenshot --exe <exe> --out shot.png [--wait-ms 800] [--env K=V]... [-- args]
 //! lbf-bench capture --title "<substring>" --out shot.png
 //! lbf-bench icon --out app.ico --text "#" [--bg 0067C0] [--fg FFFFFF] [--font "Segoe UI Semibold"]
+//! lbf-bench notices --manifest Cargo.toml --target <triple> --package <name>... --title <text> --out <file>
 //! ```
 
 #![allow(clippy::zombie_processes)] // child processes are killed/closed explicitly; the OS reaps them
 
 mod capture;
 mod icon;
+mod notices;
 mod png;
 
 use serde::Deserialize;
@@ -277,6 +279,10 @@ fn main() {
     unsafe {
         let _ = windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "notices") {
+        std::process::exit(notices::cmd_notices(&args[1..]));
+    }
     let o = parse();
     let code = match o.cmd.as_str() {
         "run" => cmd_run(&o),
@@ -285,7 +291,7 @@ fn main() {
         "props" => cmd_props(&o),
         "icon" => icon::cmd_icon(&o.out.clone().unwrap_or_else(|| "app.ico".into()), &o.text, &o.bg, &o.fg, &o.font),
         _ => {
-            eprintln!("usage: lbf-bench run|screenshot|capture|icon ... (see source header)");
+            eprintln!("usage: lbf-bench run|screenshot|capture|icon|notices ... (see source header)");
             2
         }
     };

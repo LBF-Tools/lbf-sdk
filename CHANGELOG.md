@@ -11,6 +11,10 @@
 - `lbf-shell::defaults`: `FileType` and `*_with` functions for further file types with their own ProgID.
 - `lbf-ui`: `icons::set_icon` for buttons that come and go; `forward_nav_keys` also forwards Insert.
 - `lbf-win`: `input::resend_paste`.
+- `lbf-bench notices`: `THIRD-PARTY-NOTICES.txt` from the crates linked into a program and the C code vendored in ours
+  (used instead of `cargo-about`: nothing to install, and a missing licence text fails the build).
+- `scripts/dist.ps1`: the packaging script of all tools (their own `scripts/dist.ps1` calls it). Adds the notices and
+  debug symbols, and refuses a version other than the one in `Cargo.toml`.
 
 ## 0.1.0 — unreleased
 

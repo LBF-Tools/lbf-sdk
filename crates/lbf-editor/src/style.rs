@@ -111,7 +111,8 @@ pub fn apply(ed: Editor, lang: &Lang, dark: bool, font: &str, size: usize) {
     ed.send(SCI_COLOURISE, 0, -1);
 }
 
-/// Enables DirectWrite + right-to-left paragraphs for RTL documents (GDI otherwise: lighter).
+/// DirectWrite with bidirectional text for mostly right-to-left documents (GDI otherwise: lighter). Lines still start at
+/// the left: Scintilla has no right-to-left paragraphs on Windows (ADR-009).
 pub fn set_rtl(ed: Editor, rtl: bool) {
     if rtl {
         ed.send(SCI_SETTECHNOLOGY, SC_TECHNOLOGY_DIRECTWRITE, 0);

@@ -1,6 +1,6 @@
 # ADR-006: LBF Pad uses vendored Scintilla + Lexilla, RTL via DirectWrite on demand
 
-- **Status:** Accepted (2026-12-22). Resolves spike S3.
+- **Status:** Accepted (2026-12-22). Resolves spike S3. **The right-to-left part was wrong and is replaced by ADR-009.**
 
 ## Decision
 

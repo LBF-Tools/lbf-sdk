@@ -5,6 +5,14 @@
 Initial crates: lbf-win, lbf-core, lbf-i18n, lbf-text, lbf-ui, lbf-digest, lbf-shell, lbf-build, lbf-bench; later
 lbf-editor, lbf-calendar, lbf-imaging, lbf-richdoc, lbf-calc-core, lbf-archive, lbf-ipc and lbf-ocr.
 
+Security update on 2026-12-28:
+
+- `lbf-archive`: `zip` 2.6 → 9.10 (RUSTSEC-2026-0367/0368/0369/0429/0545/0548; the AES fix matters because encrypted
+  entries are read with `by_index_decrypt`) and `sevenz-rust2` 0.20 → 0.21 (RUSTSEC-2026-0624); `zstd` 0.13 → 0.14 so
+  only one copy is linked. Extraction was already our own, with path checks, not the crates' `extract()`. About
+  +0.23 MB on Pack, Files and Glance, all within budget.
+- CI: `cargo-deny` installed as a binary; the container action only runs on Linux runners.
+
 Additions on 2026-12-24:
 
 - `lbf-ui`: dark-mode check boxes and radio buttons (`check.rs`, ADR-001 gap closed): a paint-only subclass with the

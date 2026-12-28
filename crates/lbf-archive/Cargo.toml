@@ -14,11 +14,11 @@ workspace = true
 
 [dependencies]
 lbf-text = { workspace = true }
-zip = { version = "2", default-features = false, features = ["deflate", "aes-crypto", "zstd", "time"] }
-sevenz-rust2 = { version = "0.20", default-features = false, features = ["compress", "aes256"] }
+zip = { version = "9", default-features = false, features = ["deflate", "aes-crypto", "zstd", "time"] }
+sevenz-rust2 = { version = "0.21", default-features = false, features = ["compress", "aes256"] }
 tar = "0.4"
 flate2 = "1"
 lzma-rust2 = "0.15"
-zstd = { version = "0.13", default-features = false }
+zstd = { version = "0.14", default-features = false }
 cab = "0.6"
 delharc = { version = "0.6", default-features = false, features = ["std", "lh1", "lz", "lhx"] }

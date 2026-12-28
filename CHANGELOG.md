@@ -13,6 +13,11 @@ Security update on 2026-12-28:
   +0.23 MB on Pack, Files and Glance, all within budget.
 - CI: `cargo-deny` installed as a binary; the container action only runs on Linux runners.
 
+Published to crates.io on 2026-12-28 (owner: msynk). docs.rs built every library crate except `lbf-archive` and
+`lbf-digest`: their dependencies (`zstd-sys`, `blake3`) compile C, which docs.rs cannot do for the Windows target.
+Both crates are platform-independent, so from the next release they are documented on docs.rs's default Linux
+target. (`lbf-bench` is a binary: nothing to document.)
+
 Additions on 2026-12-24:
 
 - `lbf-ui`: dark-mode check boxes and radio buttons (`check.rs`, ADR-001 gap closed): a paint-only subclass with the

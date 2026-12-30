@@ -48,18 +48,67 @@ fn orientation(frame: &IWICBitmapFrameDecode) -> u16 {
     }
 }
 
-fn transform_for(orientation: u16) -> WICBitmapTransformOptions {
-    // EXIF orientation → WIC transform.
-    match orientation {
-        2 => WICBitmapTransformFlipHorizontal,
-        3 => WICBitmapTransformRotate180,
-        4 => WICBitmapTransformFlipVertical,
-        5 => WICBitmapTransformOptions(WICBitmapTransformRotate90.0 | WICBitmapTransformFlipHorizontal.0),
-        6 => WICBitmapTransformRotate90,
-        7 => WICBitmapTransformOptions(WICBitmapTransformRotate270.0 | WICBitmapTransformFlipHorizontal.0),
-        8 => WICBitmapTransformRotate270,
-        _ => WICBitmapTransformRotate0,
+/// Turns a picture the way its EXIF orientation asks. In memory: WIC's own rotator fetches the picture again for
+/// every few rows, which took 42 seconds for a 24-megapixel photo.
+fn turn(px: &[u8], w: u32, h: u32, orientation: u16) -> (Vec<u8>, u32, u32) {
+    let (w, h) = (w as usize, h as usize);
+    let (nw, nh) = if orientation >= 5 { (h, w) } else { (w, h) };
+    // Where the pixel shown at (x, y) is in the file.
+    let from = |x: usize, y: usize| match orientation {
+        2 => (w - 1 - x, y),
+        3 => (w - 1 - x, h - 1 - y),
+        4 => (x, h - 1 - y),
+        5 => (y, x),
+        6 => (y, h - 1 - x),
+        7 => (w - 1 - y, h - 1 - x),
+        8 => (w - 1 - y, x),
+        _ => (x, y),
+    };
+    let src = px.as_chunks::<4>().0;
+    let mut out = vec![0u8; nw * nh * 4];
+    let dst = out.as_chunks_mut::<4>().0;
+    // In small squares: a whole column at a time would miss the processor's cache with every pixel.
+    const SQUARE: usize = 64;
+    for top in (0..nh).step_by(SQUARE) {
+        for left in (0..nw).step_by(SQUARE) {
+            for y in top..(top + SQUARE).min(nh) {
+                for x in left..(left + SQUARE).min(nw) {
+                    let (sx, sy) = from(x, y);
+                    dst[y * nw + x] = src[sy * w + sx];
+                }
+            }
+        }
     }
+    (out, nw as u32, nh as u32)
+}
+
+/// The picture to show: the first one, but the largest of an icon file (the first is often the smallest).
+fn main_frame(decoder: &IWICBitmapDecoder) -> windows::core::Result<IWICBitmapFrameDecode> {
+    // SAFETY: WIC calls with valid arguments.
+    unsafe {
+        let mut best = decoder.GetFrame(0)?;
+        if decoder.GetContainerFormat().is_ok_and(|f| f == GUID_ContainerFormatIco) {
+            let area = |f: &IWICBitmapFrameDecode| {
+                let (mut w, mut h) = (0u32, 0u32);
+                let _ = f.GetSize(&mut w, &mut h);
+                u64::from(w) * u64::from(h)
+            };
+            for f in (1..decoder.GetFrameCount()?).filter_map(|i| decoder.GetFrame(i).ok()) {
+                if area(&f) > area(&best) {
+                    best = f;
+                }
+            }
+        }
+        Ok(best)
+    }
+}
+
+/// The error for files that no decoder knows.
+pub const NOT_A_PICTURE: &str = "not a picture, or in a format Windows cannot read";
+
+fn message(e: windows::core::Error) -> String {
+    // WINCODEC_ERR_COMPONENTNOTFOUND
+    if e.code().0 as u32 == 0x8898_2F50 { NOT_A_PICTURE.into() } else { e.message() }
 }
 
 /// Where a picture comes from.
@@ -76,6 +125,8 @@ impl Source<'_> {
         // SAFETY: the path outlives the call; the caller keeps the memory block (its address does not change when moved).
         unsafe {
             match self {
+                // Windows' decoders do not open longer paths.
+                Source::File(p) if p.as_os_str().len() >= 260 => Source::Bytes(&std::fs::read(p)?).decoder(factory),
                 Source::File(p) => {
                     let w = lbf_win::wide::wide_path(p);
                     Ok((factory.CreateDecoderFromFilename(windows::core::PCWSTR(w.as_ptr()), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?, None))
@@ -140,7 +191,7 @@ pub fn decode_bytes(bytes: &[u8], max_side: u32) -> Result<Image, String> {
 /// Decodes a picture: scaled to fit, EXIF orientation applied, colours converted if asked.
 pub fn decode_with(src: Source, opts: &Options) -> Result<Image, String> {
     let factory = wic()?;
-    let r = src.decoder(&factory).map_err(|e| e.message()).and_then(|(d, _data)| decode_from(&factory, &d, opts));
+    let r = src.decoder(&factory).map_err(message).and_then(|(d, _data)| decode_from(&factory, &d, opts));
     #[cfg(feature = "anim")]
     if let Err(e) = &r
         && matches!(src.kind(), anim::Kind::Webp | anim::Kind::AnimatedWebp)
@@ -223,10 +274,13 @@ pub fn encode_png(width: u32, height: u32, bgra: &[u8]) -> Result<Vec<u8>, Strin
 
 /// The rest of the pipeline once a decoder exists: scaling, EXIF rotation, PBGRA conversion.
 fn decode_from(factory: &IWICImagingFactory, decoder: &IWICBitmapDecoder, opts: &Options) -> Result<Image, String> {
-    let (max_w, max_h) = (opts.max_w, opts.max_h);
     // SAFETY: standard WIC pipeline; all interfaces are local to this call.
     unsafe {
-        let frame = decoder.GetFrame(0).map_err(|e| e.message())?;
+        let frame = main_frame(decoder).map_err(message)?;
+        let orientation = orientation(&frame);
+        let turned = (5..=8).contains(&orientation);
+        // The limits are for the picture as it is shown.
+        let (max_w, max_h) = if turned { (opts.max_h, opts.max_w) } else { (opts.max_w, opts.max_h) };
         let (mut w, mut h) = (0u32, 0u32);
         frame.GetSize(&mut w, &mut h).map_err(|e| e.message())?;
         let (ow, oh) = (w, h);
@@ -238,12 +292,6 @@ fn decode_from(factory: &IWICImagingFactory, decoder: &IWICBitmapDecoder, opts: 
             scaler.Initialize(&source, nw, nh, WICBitmapInterpolationModeHighQualityCubic).map_err(|e| e.message())?;
             source = scaler.cast().map_err(|e| e.message())?;
         }
-        let t = transform_for(orientation(&frame));
-        if t != WICBitmapTransformRotate0 {
-            let rot = factory.CreateBitmapFlipRotator().map_err(|e| e.message())?;
-            rot.Initialize(&source, t).map_err(|e| e.message())?;
-            source = rot.cast().map_err(|e| e.message())?;
-        }
         if let Some(converted) = opts.color.and_then(|c| color::convert(factory, &frame, &source, c)) {
             source = converted;
         }
@@ -253,13 +301,15 @@ fn decode_from(factory: &IWICImagingFactory, decoder: &IWICBitmapDecoder, opts: 
         let stride = w * 4;
         let mut pixels = vec![0u8; (stride * h) as usize];
         conv.CopyPixels(std::ptr::null(), stride, &mut pixels).map_err(|e| e.message())?;
-        let rotated = matches!(t.0 & 3, 1 | 3);
-        let (orig_width, orig_height) = if rotated { (oh, ow) } else { (ow, oh) };
+        if (2..=8).contains(&orientation) {
+            (pixels, w, h) = turn(&pixels, w, h, orientation);
+        }
+        let (orig_width, orig_height) = if turned { (oh, ow) } else { (ow, oh) };
         Ok(Image { width: w, height: h, pixels, orig_width, orig_height })
     }
 }
 
-/// Pixel size and EXIF "date taken" (`YYYY:MM:DD HH:MM:SS`) without decoding pixels.
+/// Pixel size as shown (EXIF orientation applied) and EXIF "date taken" (`YYYY:MM:DD HH:MM:SS`) without decoding pixels.
 pub fn info(path: &Path) -> Option<(u32, u32, Option<String>)> {
     info_of(Source::File(path))
 }
@@ -270,9 +320,12 @@ pub fn info_of(src: Source) -> Option<(u32, u32, Option<String>)> {
     let (dec, _data) = src.decoder(&factory).ok()?;
     // SAFETY: WIC calls with valid arguments; interfaces are local.
     unsafe {
-        let frame = dec.GetFrame(0).ok()?;
+        let frame = main_frame(&dec).ok()?;
         let (mut w, mut h) = (0, 0);
         frame.GetSize(&mut w, &mut h).ok()?;
+        if (5..=8).contains(&orientation(&frame)) {
+            (w, h) = (h, w);
+        }
         let mut date = None;
         if let Ok(reader) = frame.GetMetadataQueryReader() {
             for q in [w!("/app1/ifd/exif/{ushort=36867}"), w!("/ifd/exif/{ushort=36867}"), w!("System.Photo.DateTaken")] {
@@ -518,5 +571,111 @@ mod frame_tests {
         assert_eq!(frames[1].delay_ms, 100);
         assert_eq!(&frames[0].image.pixels[..4], &[0, 0, 255, 255]); // red (BGRA)
         assert_eq!(&frames[1].image.pixels[..4], &[0, 255, 0, 255]); // green
+    }
+}
+
+#[cfg(test)]
+mod orientation_tests {
+    use super::*;
+    use windows::Win32::System::Com::StructuredStorage::{CreateStreamOnHGlobal, GetHGlobalFromStream, PROPVARIANT};
+
+    /// Red, green / blue, white, stored with an orientation.
+    fn sample(container: &windows::core::GUID, key: windows::core::PCWSTR, orientation: u16) -> windows::core::Result<Vec<u8>> {
+        use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+        let (w, h) = (128u32, 64u32);
+        let px: Vec<u8> = (0..w * h)
+            .flat_map(|i| match (i % w < w / 2, i / w < h / 2) {
+                (true, true) => [0, 0, 255],
+                (false, true) => [0, 255, 0],
+                (true, false) => [255, 0, 0],
+                _ => [255; 3],
+            })
+            .collect();
+        // SAFETY: WIC encoder writing into memory that is copied under a lock.
+        unsafe {
+            let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory2, None, CLSCTX_INPROC_SERVER)?;
+            let stream = CreateStreamOnHGlobal(Default::default(), true)?;
+            let enc = factory.CreateEncoder(container, std::ptr::null())?;
+            enc.Initialize(&stream, WICBitmapEncoderNoCache)?;
+            let mut frame = None;
+            enc.CreateNewFrame(&mut frame, std::ptr::null_mut())?;
+            let frame = frame.unwrap();
+            frame.Initialize(None)?;
+            frame.SetSize(w, h)?;
+            let mut fmt = GUID_WICPixelFormat24bppBGR;
+            frame.SetPixelFormat(&mut fmt)?;
+            frame.GetMetadataQueryWriter()?.SetMetadataByName(key, &PROPVARIANT::from(orientation))?;
+            let bmp = factory.CreateBitmapFromMemory(w, h, &GUID_WICPixelFormat24bppBGR, w * 3, &px)?;
+            frame.WriteSource(&bmp, std::ptr::null())?;
+            frame.Commit()?;
+            enc.Commit()?;
+            let g = GetHGlobalFromStream(&stream)?;
+            let out = std::slice::from_raw_parts(GlobalLock(g) as *const u8, GlobalSize(g)).to_vec();
+            let _ = GlobalUnlock(g);
+            Ok(out)
+        }
+    }
+
+    fn corners(i: &Image) -> String {
+        let at = |x: u32, y: u32| {
+            let o = ((y * i.width + x) * 4) as usize;
+            match [i.pixels[o] > 128, i.pixels[o + 1] > 128, i.pixels[o + 2] > 128] {
+                [false, false, true] => 'R',
+                [false, true, false] => 'G',
+                [true, false, false] => 'B',
+                [true, true, true] => 'W',
+                _ => '?',
+            }
+        };
+        let (x, y) = (i.width / 4, i.height / 4);
+        [at(x, y), at(3 * x, y), at(x, 3 * y), at(3 * x, 3 * y)].iter().collect()
+    }
+
+    /// Top left, top right, bottom left, bottom right after turning, by the EXIF definition.
+    const SHOWN: [&str; 8] = ["RGBW", "GRWB", "WBGR", "BWRG", "RBGW", "BRWG", "WGBR", "GWRB"];
+
+    #[test]
+    fn every_orientation() {
+        let _c = lbf_win::com::ComGuard::mta();
+        for (o, want) in (1..=8u16).zip(SHOWN) {
+            let jpg = sample(&GUID_ContainerFormatJpeg, w!("/app1/ifd/{ushort=274}"), o).unwrap();
+            let size = if o < 5 { (128, 64) } else { (64, 128) };
+            let i = decode_bytes(&jpg, 1000).unwrap();
+            assert_eq!((corners(&i).as_str(), i.width, i.height, i.orig_width, i.orig_height), (want, size.0, size.1, size.0, size.1), "{o}");
+            assert_eq!(info_of(Source::Bytes(&jpg)).map(|x| (x.0, x.1)), Some(size), "{o}");
+            // The limit counts for the width as shown.
+            let small = decode_with(Source::Bytes(&jpg), &Options { max_w: 32, max_h: 1000, color: Some(&ColorTarget::srgb()) }).unwrap();
+            assert_eq!((small.width, small.orig_width), (32, size.0), "{o}");
+        }
+    }
+
+    #[test]
+    fn long_paths_and_no_pictures() {
+        let _c = lbf_win::com::ComGuard::mta();
+        let root = std::env::temp_dir().join(format!("lbf-imaging-{}", std::process::id()));
+        let dir = (0..4).fold(root.clone(), |d, _| d.join("a folder with a long name ".repeat(3).trim()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("p.png"), encode_png(2, 1, &[0, 0, 255, 255, 255, 0, 0, 255]).unwrap()).unwrap();
+        assert!(dir.as_os_str().len() > 260);
+        assert_eq!(decode(&dir.join("p.png"), 100).map(|i| i.width), Ok(2));
+        std::fs::write(root.join("x.jpg"), "no picture").unwrap();
+        assert_eq!(decode(&root.join("x.jpg"), 100).map(|i| i.width), Err(NOT_A_PICTURE.to_string()));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// HEIC needs Windows extensions that build machines do not have.
+    #[test]
+    #[ignore = "needs the HEIF and HEVC extensions"]
+    fn heic_orientation() {
+        let _c = lbf_win::com::ComGuard::mta();
+        for (o, want) in (1..=8u16).zip(SHOWN) {
+            match sample(&GUID_ContainerFormatHeif, w!("System.Photo.Orientation"), o) {
+                Ok(d) => {
+                    let i = decode_bytes(&d, 1000).unwrap();
+                    println!("{o}: shown {} {}x{}, wanted {want}", corners(&i), i.width, i.height);
+                }
+                Err(e) => println!("{o}: cannot write: {e}"),
+            }
+        }
     }
 }

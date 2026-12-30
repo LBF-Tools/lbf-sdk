@@ -14,6 +14,9 @@
 - `lbf-calc-core`: everyday percentages (`100 + 10%`), impossible dates reported, rounding away from zero, open brackets
   close by themselves, limits on nesting and dates, translatable messages (`CalcError::key`), `all_digits`, `Number::to_int`.
 - `lbf-i18n`: a tool's text replaces a shared one of the same name (LBF Copy's buttons said "Add files…").
+- `lbf-imaging`: EXIF orientation is applied in memory (a turned 24-megapixel photo: 42 s → 0.1 s), 5 and 7 were swapped, size
+  limits and `info` count for the picture as shown; paths over 260 characters; the largest picture of an icon;
+  `NOT_A_PICTURE`.
 - `lbf-archive`: extracting never overwrites (`unpack` returns a `Report`; the new item gets a number), leaves no half
   file and keeps dates and the mark of the internet; `test` writes nothing; progress in bytes, so large files can be
   cancelled; `create` fails with the file's name instead of leaving something out, and returns the links it skipped;

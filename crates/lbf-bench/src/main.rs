@@ -181,7 +181,10 @@ struct Budgets {
     startup: Option<StartupBudget>,
 }
 #[derive(Debug, Deserialize, Default)]
+#[serde(default)]
 struct StartupBudget {
+    /// Arguments to measure with (unless some are given on the command line).
+    args: Vec<String>,
     cold_start_ms: Option<f64>,
     idle_private_mb: Option<f64>,
     exe_size_mb: Option<f64>,
@@ -194,10 +197,16 @@ fn median(v: &mut [f64]) -> f64 {
 
 fn cmd_run(o: &Opts) -> i32 {
     let exe = o.exe.clone().expect("--exe is required");
+    let budget = o.budgets.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|s| toml::from_str::<Budgets>(&s).ok()).and_then(|b| b.startup);
+    let mut own = clone_opts(o);
+    if let Some(b) = budget.as_ref().filter(|_| o.args.is_empty()) {
+        own.args.clone_from(&b.args);
+    }
+    let measured = &own;
     let size_mb = std::fs::metadata(&exe).map(|m| m.len() as f64 / 1048576.0).unwrap_or(0.0);
     // Warm-up run (fills the file cache; "cold start" here means a fresh process).
-    let _ = measure_once(&Opts { idle: 0, ..clone_opts(o) });
-    let samples: Vec<Sample> = (0..o.runs).filter_map(|_| measure_once(o)).collect();
+    let _ = measure_once(&Opts { idle: 0, ..clone_opts(measured) });
+    let samples: Vec<Sample> = (0..o.runs).filter_map(|_| measure_once(measured)).collect();
     if samples.is_empty() {
         eprintln!("no window appeared");
         return 2;
@@ -216,9 +225,7 @@ fn cmd_run(o: &Opts) -> i32 {
     println!("idle working MB   {ws:.2}");
     println!("handles           {}", samples[0].handles);
     println!("exe size MB       {size_mb:.2}");
-    let Some(bp) = &o.budgets else { return 0 };
-    let b: Budgets = std::fs::read_to_string(bp).ok().and_then(|s| toml::from_str(&s).ok()).unwrap_or_default();
-    let Some(sb) = b.startup else { return 0 };
+    let Some(sb) = budget else { return 0 };
     let tol = 1.0 + o.tolerance / 100.0;
     let mut failed = false;
     let mut check = |name: &str, actual: f64, budget: Option<f64>| {

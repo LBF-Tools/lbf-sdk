@@ -14,6 +14,7 @@
 - `lbf-calc-core`: everyday percentages (`100 + 10%`), impossible dates reported, rounding away from zero, open brackets
   close by themselves, limits on nesting and dates, translatable messages (`CalcError::key`), `all_digits`, `Number::to_int`.
 - `lbf-i18n`: a tool's text replaces a shared one of the same name (LBF Copy's buttons said "Add files…").
+- `lbf-bench`: `args` in `budgets.toml` says how to start a program for measuring.
 - `lbf-ipc`: a client that connects and says nothing no longer blocks the others, and answers have a time limit.
 - `lbf-ui`: dark scroll bars in text boxes with several lines.
 - `lbf-imaging`: EXIF orientation is applied in memory (a turned 24-megapixel photo: 42 s → 0.1 s), 5 and 7 were swapped, size

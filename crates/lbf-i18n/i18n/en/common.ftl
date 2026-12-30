@@ -24,6 +24,7 @@ theme = Theme
 theme-system = System
 theme-light = Light
 theme-dark = Dark
+size-byte = { $n } byte
 size-bytes = { $n } bytes
 size-kb = { $n } KB
 size-mb = { $n } MB

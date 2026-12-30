@@ -185,11 +185,24 @@ pub fn num(v: impl std::fmt::Display) -> String {
     digits::localize(&v.to_string(), get().digits)
 }
 
+/// A count with separators between the thousands and the UI's digits: 1,491,146.
+pub fn count(n: u64) -> String {
+    let s = n.to_string();
+    let mut out = String::with_capacity(s.len() * 4 / 3);
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    num(out)
+}
+
 /// Human-readable size (binary units), localized.
 pub fn format_size(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["size-bytes", "size-kb", "size-mb", "size-gb", "size-tb"];
     if bytes < 1024 {
-        return tr_args(UNITS[0], &[("n", Arg::Str(bytes.to_string()))]);
+        return tr_args(if bytes == 1 { "size-byte" } else { UNITS[0] }, &[("n", Arg::Str(bytes.to_string()))]);
     }
     let mut v = bytes as f64;
     let mut i = 0;
@@ -217,6 +230,10 @@ pub fn ltr(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn counts_have_separators() {
+        assert_eq!([0, 999, 1000, 1_491_146].map(count), ["0", "999", "1,000", "1,491,146"]);
+    }
     #[test]
     fn a_tools_text_wins_over_a_shared_one() {
         let b = build_bundle("en", &[("en", "done = Renamed { $n } items\n")]);

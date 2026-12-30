@@ -24,6 +24,7 @@ theme = پوسته
 theme-system = سیستم
 theme-light = روشن
 theme-dark = تیره
+size-byte = { $n } بایت
 size-bytes = { $n } بایت
 size-kb = { $n } کیلوبایت
 size-mb = { $n } مگابایت

@@ -2,13 +2,13 @@
 //! Message boxes and the modern file dialogs (IFileOpenDialog / IFileSaveDialog).
 
 use lbf_win::wide;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
-    FOS_ALLOWMULTISELECT, FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog, FileSaveDialog, IFileOpenDialog,
-    IFileSaveDialog, IShellItem, SIGDN_FILESYSPATH,
+    FOS_ALLOWMULTISELECT, FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog, FileSaveDialog, IFileDialog,
+    IFileOpenDialog, IFileSaveDialog, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     IDYES, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION, MB_ICONWARNING, MB_OK, MB_RIGHT, MB_RTLREADING, MB_YESNO, MESSAGEBOX_STYLE, MessageBoxW,
@@ -100,13 +100,30 @@ pub fn open_files(owner: Option<HWND>, title: &str, filters: &[Filter], multi: b
     }
 }
 
+/// Lets a file dialog start in `folder`.
+fn start_in(d: &IFileDialog, folder: Option<&Path>) {
+    let Some(p) = folder.map(|f| wide(&f.display().to_string())) else { return };
+    // SAFETY: COM calls with a valid path; a folder that does not exist is ignored.
+    unsafe {
+        if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(PCWSTR(p.as_ptr()), None) {
+            let _ = d.SetFolder(&item);
+        }
+    }
+}
+
 /// Picks a folder.
 pub fn pick_folder(owner: Option<HWND>, title: &str) -> Option<PathBuf> {
+    pick_folder_in(owner, title, None)
+}
+
+/// Picks a folder, starting in `folder`.
+pub fn pick_folder_in(owner: Option<HWND>, title: &str, folder: Option<&Path>) -> Option<PathBuf> {
     let t = wide(title);
     // SAFETY: as above.
     unsafe {
         let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
         let _ = d.SetOptions(d.GetOptions().unwrap_or_default() | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+        start_in(&d, folder);
         let _ = d.SetTitle(PCWSTR(t.as_ptr()));
         d.Show(owner).ok()?;
         item_path(&d.GetResult().ok()?)
@@ -115,12 +132,18 @@ pub fn pick_folder(owner: Option<HWND>, title: &str) -> Option<PathBuf> {
 
 /// Asks for a file name to save to.
 pub fn save_file(owner: Option<HWND>, title: &str, default_name: &str, filters: &[Filter], default_ext: &str) -> Option<PathBuf> {
+    save_file_in(owner, title, None, default_name, filters, default_ext)
+}
+
+/// Asks for a file name to save to, starting in `folder`.
+pub fn save_file_in(owner: Option<HWND>, title: &str, folder: Option<&Path>, default_name: &str, filters: &[Filter], default_ext: &str) -> Option<PathBuf> {
     let (t, n, e) = (wide(title), wide(default_name), wide(default_ext));
     let (_keep, sp) = specs(filters);
     // SAFETY: as above.
     unsafe {
         let d: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
         let _ = d.SetOptions(d.GetOptions().unwrap_or_default() | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT);
+        start_in(&d, folder);
         let _ = d.SetTitle(PCWSTR(t.as_ptr()));
         let _ = d.SetFileName(PCWSTR(n.as_ptr()));
         if !default_ext.is_empty() {

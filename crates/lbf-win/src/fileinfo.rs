@@ -94,19 +94,46 @@ pub fn program_from_command(cmd: &str) -> Option<PathBuf> {
 /// Moves a file or folder to the Recycle Bin (Windows asks for confirmation as configured).
 /// Returns true if it was moved.
 pub fn recycle(owner: Option<windows::Win32::Foundation::HWND>, path: &std::path::Path) -> bool {
-    use windows::Win32::UI::Shell::{FO_DELETE, FOF_ALLOWUNDO, SHFILEOPSTRUCTW, SHFileOperationW};
+    use windows::Win32::UI::Shell::{FO_DELETE, FOF_ALLOWUNDO, FOF_WANTNUKEWARNING, SHFILEOPSTRUCTW, SHFileOperationW};
     let mut from = crate::wide::wide_path(path);
     from.push(0); // double NUL terminated list
     let mut op = SHFILEOPSTRUCTW {
         hwnd: owner.unwrap_or_default(),
         wFunc: FO_DELETE,
         pFrom: PCWSTR(from.as_ptr()),
-        fFlags: FOF_ALLOWUNDO.0 as u16,
+        fFlags: (FOF_ALLOWUNDO.0 | FOF_WANTNUKEWARNING.0) as u16,
         ..Default::default()
     };
     // SAFETY: op points to valid, NUL-terminated buffers for the call's duration.
     let r = unsafe { SHFileOperationW(&mut op) };
     r == 0 && !op.fAnyOperationsAborted.as_bool() && !path.exists()
+}
+
+/// Opens the folder of `path` in Explorer with the item selected.
+pub fn reveal(path: &std::path::Path) -> bool {
+    use windows::Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems};
+    let p = wide(&path.display().to_string());
+    // SAFETY: the item list is created and freed here; COM is initialised on UI threads.
+    unsafe {
+        let item = ILCreateFromPathW(PCWSTR(p.as_ptr()));
+        if item.is_null() {
+            return false;
+        }
+        let ok = SHOpenFolderAndSelectItems(item, None, 0).is_ok();
+        ILFree(Some(item));
+        ok
+    }
+}
+
+/// Year, month and day of a file time (100 ns since 1601, UTC) on the calendar here, as Explorer shows it.
+pub fn local_date(ticks: u64) -> Option<(i64, u32, u32)> {
+    use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
+    let ft = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
+    let (mut utc, mut local) = (SYSTEMTIME::default(), SYSTEMTIME::default());
+    // SAFETY: plain conversions between structures of ours.
+    unsafe { FileTimeToSystemTime(&ft, &mut utc).and_then(|_| SystemTimeToTzSpecificLocalTime(None, &utc, &mut local)) }.ok()?;
+    Some((local.wYear.into(), local.wMonth.into(), local.wDay.into()))
 }
 
 #[cfg(test)]

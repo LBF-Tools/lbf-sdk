@@ -14,6 +14,13 @@
 - `lbf-calc-core`: everyday percentages (`100 + 10%`), impossible dates reported, rounding away from zero, open brackets
   close by themselves, limits on nesting and dates, translatable messages (`CalcError::key`), `all_digits`, `Number::to_int`.
 - `lbf-i18n`: a tool's text replaces a shared one of the same name (LBF Copy's buttons said "Add files…").
+- `lbf-archive`: extracting never overwrites (`unpack` returns a `Report`; the new item gets a number), leaves no half
+  file and keeps dates and the mark of the internet; `test` writes nothing; progress in bytes, so large files can be
+  cancelled; `create` fails with the file's name instead of leaving something out, and returns the links it skipped;
+  solid multi-threaded 7z; cabinets read in one go; content decides the format; Shift-JIS names in lzh.
+- `lbf-ui`: results, arguments and closing that arrive while a handler shows a dialog are delivered afterwards (they were
+  lost); `dialogs::save_file_in`, `pick_folder_in`.
+- `lbf-win`: `fileinfo::reveal`, `local_date`. `lbf-i18n`: `count` (1,491,146), "1 byte".
 - `lbf-bench notices`: `THIRD-PARTY-NOTICES.txt` from the crates linked into a program and the C code vendored in ours
   (used instead of `cargo-about`: nothing to install, and a missing licence text fails the build).
 - `scripts/dist.ps1`: the packaging script of all tools (their own `scripts/dist.ps1` calls it). Adds the notices and

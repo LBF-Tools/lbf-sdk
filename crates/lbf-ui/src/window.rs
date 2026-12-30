@@ -5,6 +5,8 @@
 //! the same window (e.g. `WM_SIZE` from `SetWindowPos`, `EN_CHANGE` from
 //! `SetWindowText`) are not delivered to the handler again; they fall back to
 //! default processing. Handlers call `layout` explicitly when needed.
+//! Posted messages (results of worker threads), arguments of a second instance and `WM_CLOSE` that arrive while a
+//! handler shows a dialog or menu are kept and delivered as soon as it returns.
 
 use crate::font::{self, FontKind};
 use crate::layout::{Rect, scale};
@@ -207,6 +209,13 @@ pub trait Handler: 'static {
 struct State {
     handler: RefCell<Box<dyn Handler>>,
     spec: WindowSpec,
+    late: RefCell<Vec<Late>>,
+}
+
+/// Something that arrived while the handler was busy.
+enum Late {
+    Message(u32, WPARAM, LPARAM),
+    Args(Vec<String>),
 }
 
 thread_local! {
@@ -263,7 +272,7 @@ pub fn create(spec: WindowSpec, handler: Box<dyn Handler>) -> windows::core::Res
         let _ = windows::Win32::UI::HiDpi::AdjustWindowRectExForDpi(&mut r, style, false, ex, dpi);
     }
     let accept = spec.accept_files;
-    let state = Box::new(State { handler: RefCell::new(handler), spec });
+    let state = Box::new(State { handler: RefCell::new(handler), spec, late: RefCell::default() });
     let raw = Box::into_raw(state);
     // SAFETY: `raw` is reclaimed in WM_NCDESTROY (or below on failure).
     let hwnd = unsafe {
@@ -331,7 +340,34 @@ fn do_layout(st: &State, w: Win) {
     call(st, |h| h.layout(w, r));
 }
 
+/// Delivers what arrived while the handler was busy.
+fn deliver_late(hwnd: HWND) {
+    // The window may be gone by now.
+    let Some(st) = state(hwnd) else { return };
+    if st.late.borrow().is_empty() || st.handler.try_borrow_mut().is_err() {
+        return;
+    }
+    for l in st.late.take() {
+        match l {
+            // SAFETY: the message goes back to the queue it came from, with the same payload.
+            Late::Message(m, wp, lp) => unsafe {
+                let _ = PostMessageW(Some(hwnd), m, wp, lp);
+            },
+            Late::Args(a) => {
+                call(st, |h| h.on_forwarded_args(Win { hwnd }, a));
+            }
+        }
+    }
+}
+
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    // SAFETY: called by the system with a valid message.
+    let r = unsafe { handle(hwnd, msg, wparam, lparam) };
+    deliver_late(hwnd);
+    r
+}
+
+unsafe fn handle(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     // SAFETY: all raw pointer accesses below follow the documented message contracts.
     unsafe {
         if msg == WM_NCCREATE {
@@ -428,7 +464,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
             WM_COPYDATA => match lbf_core::single_instance::decode_copydata(lparam) {
                 Some(args) => {
-                    call(st, |h| h.on_forwarded_args(w, args));
+                    if let Ok(mut h) = st.handler.try_borrow_mut() {
+                        h.on_forwarded_args(w, args);
+                    } else {
+                        st.late.borrow_mut().push(Late::Args(args));
+                    }
                     LRESULT(1)
                 }
                 None => LRESULT(0),
@@ -460,8 +500,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 LRESULT(0)
             }
             WM_CLOSE => {
-                if call(st, |h| h.on_close(w)).unwrap_or(true) {
-                    let _ = DestroyWindow(hwnd);
+                match call(st, |h| h.on_close(w)) {
+                    Some(true) => {
+                        let _ = DestroyWindow(hwnd);
+                    }
+                    Some(false) => {}
+                    None => st.late.borrow_mut().push(Late::Message(msg, wparam, lparam)),
                 }
                 LRESULT(0)
             }
@@ -470,7 +514,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 LRESULT(0)
             }
             m if m >= WM_APP => {
-                call(st, |h| h.on_app(w, m, wparam, lparam));
+                if call(st, |h| h.on_app(w, m, wparam, lparam)).is_none() {
+                    st.late.borrow_mut().push(Late::Message(msg, wparam, lparam));
+                }
                 LRESULT(0)
             }
             _ => DefWindowProcW(hwnd, msg, wparam, lparam),
@@ -599,5 +645,62 @@ pub fn monitor_rect_at(x: i32, y: i32) -> Rect {
         let _ = GetMonitorInfoW(m, &mut mi);
         let r = mi.rcMonitor;
         Rect::new(r.left, r.top, r.right - r.left, r.bottom - r.top)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::rc::Rc;
+    use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+
+    const RESULT: u32 = crate::WM_TOOL + 1;
+
+    fn pump() {
+        let mut m = MSG::default();
+        // SAFETY: a plain message loop on this thread.
+        unsafe {
+            while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                DispatchMessageW(&m);
+            }
+        }
+    }
+
+    struct Busy(Rc<RefCell<Vec<String>>>);
+    impl Handler for Busy {
+        /// Like a dialog: runs its own message loop, in which a worker finishes, a second instance reports and the
+        /// window is closed.
+        fn on_command(&mut self, w: Win, _id: u16, _code: u16) {
+            w.handle().post(RESULT, "scan".to_string());
+            let args = lbf_core::single_instance::encode_args(&["a".into(), "file".into()]);
+            let cds = COPYDATASTRUCT { dwData: lbf_core::single_instance::COPYDATA_ARGS, cbData: args.len() as u32 * 2, lpData: args.as_ptr() as *mut _ };
+            // SAFETY: the data outlives the call.
+            unsafe { SendMessageW(w.hwnd, WM_COPYDATA, None, Some(LPARAM(&cds as *const _ as isize))) };
+            w.close();
+            pump();
+            self.0.borrow_mut().push("dialog closed".into());
+        }
+        fn on_app(&mut self, _w: Win, _msg: u32, _wparam: WPARAM, lparam: LPARAM) {
+            // SAFETY: posted above with a String.
+            self.0.borrow_mut().push(unsafe { crate::post::take::<String>(lparam) });
+        }
+        fn on_forwarded_args(&mut self, _w: Win, args: Vec<String>) {
+            self.0.borrow_mut().push(args.join(" "));
+        }
+        fn on_close(&mut self, _w: Win) -> bool {
+            self.0.borrow_mut().push("close".into());
+            true
+        }
+    }
+
+    #[test]
+    fn nothing_is_lost_while_a_dialog_is_open() {
+        let log = Rc::new(RefCell::new(vec![]));
+        let spec = WindowSpec { class: "LBF.Test.Busy".into(), ..Default::default() };
+        let w = create(spec, Box::new(Busy(Rc::clone(&log)))).unwrap();
+        // SAFETY: our own window.
+        unsafe { SendMessageW(w.hwnd, WM_COMMAND, Some(WPARAM(7)), None) };
+        pump();
+        assert_eq!(*log.borrow(), ["dialog closed", "a file", "scan", "close"]);
     }
 }

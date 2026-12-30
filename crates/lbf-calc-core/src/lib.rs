@@ -41,16 +41,57 @@ pub enum CalcError {
     DivByZero,
 }
 
+/// Every message the calculator gives, with a key for translations. A message may be followed by ": " and what it is
+/// about, e.g. "not a number: 1.2.3".
+const MESSAGES: &[(&str, &str)] = &[
+    (UNFINISHED, "calc-unfinished"),
+    ("unexpected", "calc-unexpected"),
+    ("not a number", "calc-not-a-number"),
+    ("no such date", "calc-no-such-date"),
+    ("unknown name", "calc-unknown-name"),
+    ("these units do not go together", "calc-units-mismatch"),
+    ("a number and a quantity cannot be added", "calc-units-number"),
+    ("powers of quantities are not supported", "calc-units-power"),
+    ("a number is missing", "calc-number-missing"),
+    ("a whole number is needed", "calc-whole-number"),
+    ("a date is needed", "calc-date-needed"),
+    ("not possible with a date or quantity", "calc-not-possible"),
+    ("the square root of a negative number is not real", "calc-negative-root"),
+    ("logarithms need a positive number", "calc-logarithm"),
+    ("factorials go from 0 to 170", "calc-factorial"),
+    ("not defined here", "calc-undefined"),
+    ("the result is too large", "calc-too-large"),
+    ("dates go from year 1 to 9999", "calc-date-range"),
+    ("division by zero", "calc-division-by-zero"),
+];
+const UNFINISHED: &str = "unfinished";
+
+impl CalcError {
+    /// A stable key for translating the message, and what it is about (may be empty).
+    pub fn key(&self) -> (&'static str, String) {
+        let text = self.to_string();
+        let (head, about) = text.split_once(": ").unwrap_or((&text, ""));
+        (MESSAGES.iter().find(|(m, _)| *m == head).map_or("calc-error", |(_, k)| k), about.to_string())
+    }
+
+    /// The input is only not finished yet (nothing to complain about while someone types).
+    pub fn is_unfinished(&self) -> bool {
+        matches!(self, CalcError::Syntax(s) if s == UNFINISHED)
+    }
+}
+
 impl std::fmt::Display for CalcError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            CalcError::Syntax(s) => write!(f, "syntax: {s}"),
             CalcError::UnknownName(s) => write!(f, "unknown name: {s}"),
-            CalcError::Units(s) => write!(f, "units: {s}"),
-            CalcError::Domain(s) => write!(f, "{s}"),
+            CalcError::Syntax(s) | CalcError::Units(s) | CalcError::Domain(s) => write!(f, "{s}"),
             CalcError::DivByZero => write!(f, "division by zero"),
         }
     }
+}
+
+fn too_large() -> CalcError {
+    CalcError::Domain("the result is too large".into())
 }
 
 type R<T> = Result<T, CalcError>;
@@ -67,9 +108,15 @@ impl Number {
     fn from_f64(f: f64) -> Number {
         // Keep exactness when the float is a "nice" decimal.
         match Decimal::from_f64(f) {
-            Some(d) if f.abs() < 1e27 && (f == 0.0 || f.abs() > 1e-20) => Number::D(d.round_dp(20).normalize()),
+            Some(d) if f == 0.0 || (1e-4..1e27).contains(&f.abs()) => Number::D(d.round_dp(20).normalize()),
+            // Rounding to 20 decimals would eat the digits of small numbers.
+            Some(d) if (1e-12..1e-4).contains(&f.abs()) => Number::D(d.normalize()),
             _ => Number::F(f),
         }
+    }
+    /// The whole number this is, if it is one.
+    pub fn to_int(self) -> Option<i128> {
+        self.as_int().ok()
     }
     fn is_zero(self) -> bool {
         match self {
@@ -122,9 +169,10 @@ impl Number {
     }
     fn as_int(self) -> R<i128> {
         match self {
-            Number::D(d) if d.fract().is_zero() => d.to_i128().ok_or_else(|| CalcError::Domain("integer too large".into())),
+            Number::D(d) if d.fract().is_zero() => d.to_i128().ok_or_else(too_large),
             Number::F(f) if f.fract() == 0.0 && f.abs() < 1.7e38 => Ok(f as i128),
-            _ => Err(CalcError::Domain("whole number expected".into())),
+            Number::F(f) if f.fract() == 0.0 => Err(too_large()),
+            _ => Err(CalcError::Domain("a whole number is needed".into())),
         }
     }
     fn int(i: i128) -> Number {
@@ -143,6 +191,21 @@ enum Tok {
     LParen,
     RParen,
     Comma,
+}
+
+impl Tok {
+    /// As typed, for messages.
+    fn text(&self) -> String {
+        match self {
+            Tok::Num(n) => format_number(*n, Format::default()),
+            Tok::Date(j, c) => format_value(&Value::Date(*j, *c), Format::default()).split(' ').next().unwrap_or_default().to_string(),
+            Tok::Ident(s) => s.clone(),
+            Tok::Op(o) => o.to_string(),
+            Tok::LParen => "(".into(),
+            Tok::RParen => ")".into(),
+            Tok::Comma => ",".into(),
+        }
+    }
 }
 
 /// Normalizes Persian/Arabic digits and separators and typographic operators.
@@ -187,7 +250,7 @@ fn lex(src: &str) -> R<Vec<Tok>> {
                     j += 1;
                 }
                 let digits: String = s[i + 2..j].iter().filter(|c| **c != '_').collect();
-                let v = i128::from_str_radix(&digits, radix).map_err(|_| CalcError::Syntax(format!("bad number {digits}")))?;
+                let v = i128::from_str_radix(&digits, radix).map_err(|_| too_large())?;
                 out.push(Tok::Num(Number::int(v)));
                 i = j;
                 continue;
@@ -217,6 +280,11 @@ fn lex(src: &str) -> R<Vec<Tok>> {
                                 + d.to_string().len().max(parts[1].chars().take_while(|c| c.is_ascii_digit()).count());
                             continue;
                         }
+                        // Written like a date (2026-02-30, 2026/13/01): better say so than quietly subtract or divide.
+                        if parts[0].len() == 2 && parts[1].chars().take_while(|c| c.is_ascii_digit()).count() == 2 {
+                            let typed: String = s[i..j + 6].iter().collect();
+                            return Err(CalcError::Syntax(format!("no such date: {typed}")));
+                        }
                     }
                 }
             }
@@ -244,10 +312,20 @@ fn lex(src: &str) -> R<Vec<Tok>> {
                 }
                 j += 1;
             }
+            let bad = || CalcError::Syntax(format!("not a number: {text}"));
             let n = if text.contains('e') {
-                Number::from_f64(text.parse::<f64>().map_err(|_| CalcError::Syntax(text.clone()))?)
+                let f = text.parse::<f64>().map_err(|_| bad())?;
+                Decimal::from_scientific(&text)
+                    .ok()
+                    .filter(|_| (1e-12..1e27).contains(&f.abs()))
+                    .map(|d| Number::D(d.normalize()))
+                    .unwrap_or(Number::from_f64(f))
             } else {
-                Decimal::from_str(&text).map(Number::D).map_err(|_| CalcError::Syntax(format!("bad number {text}")))?
+                match Decimal::from_str(&text) {
+                    Ok(d) => Number::D(d),
+                    // More digits than a decimal holds.
+                    Err(_) => Number::F(text.parse::<f64>().map_err(|_| bad())?),
+                }
             };
             out.push(Tok::Num(n));
             i = j;
@@ -298,7 +376,7 @@ fn lex(src: &str) -> R<Vec<Tok>> {
             '(' => Tok::LParen,
             ')' => Tok::RParen,
             ',' | ';' => Tok::Comma,
-            _ => return Err(CalcError::Syntax(format!("unexpected '{c}'"))),
+            _ => return Err(CalcError::Syntax(format!("unexpected: {c}"))),
         };
         out.push(t);
         i += 1;
@@ -311,7 +389,14 @@ fn lex(src: &str) -> R<Vec<Tok>> {
 struct P {
     t: Vec<Tok>,
     i: usize,
+    /// How deep the current expression is nested.
+    depth: usize,
+    /// Tokens (from, to) of the last plain percentage, like the `10%` in `200 + 10%`.
+    percent: (usize, usize),
 }
+
+/// Brackets, signs and powers nested deeper than this are refused (each level needs stack).
+const MAX_DEPTH: usize = 64;
 
 const KEYWORDS: &[&str] = &["in", "to", "as", "into", "به", "mod", "xor", "of"];
 
@@ -328,17 +413,10 @@ fn constant(name: &str) -> Option<Number> {
     }
 }
 
-fn to_base(v: &Value, u: &'static Unit) -> R<Number> {
-    match v {
-        Value::Qty(n, from) if from.dim == u.dim => Ok(*n),
-        _ => Err(CalcError::Units("incompatible".into())),
-    }
-}
-
 /// Converts a quantity to another unit of the same dimension (exactly when possible).
 pub fn convert(n: Number, from: &'static Unit, to: &'static Unit) -> R<Number> {
     if from.dim != to.dim {
-        return Err(CalcError::Units(format!("{} → {}", from.symbol, to.symbol)));
+        return Err(CalcError::Units(format!("these units do not go together: {} → {}", from.symbol, to.symbol)));
     }
     if from.offset == 0.0 && to.offset == 0.0 && !from.exact.is_empty() && !to.exact.is_empty() {
         let (a, b) = (Decimal::from_str(from.exact).unwrap_or(Decimal::ONE), Decimal::from_str(to.exact).unwrap_or(Decimal::ONE));
@@ -348,15 +426,41 @@ pub fn convert(n: Number, from: &'static Unit, to: &'static Unit) -> R<Number> {
     Ok(Number::from_f64(base / to.factor - to.offset))
 }
 
-fn add_months(jdn: i64, c: Calendar, months: i64) -> i64 {
+fn date_range() -> CalcError {
+    CalcError::Domain("dates go from year 1 to 9999".into())
+}
+
+fn add_months(jdn: i64, c: Calendar, months: i128) -> R<Value> {
     let d = cal::from_jdn(c, jdn);
-    let total = d.year * 12 + (d.month as i64 - 1) + months;
-    let (y, m) = (total.div_euclid(12), (total.rem_euclid(12) + 1) as u32);
+    let total = months.checked_add(d.year as i128 * 12 + (d.month as i128 - 1)).ok_or_else(date_range)?;
+    if !(12..120_000).contains(&total) {
+        return Err(date_range());
+    }
+    let (y, m) = ((total / 12) as i64, (total % 12 + 1) as u32);
     let day = d.day.min(cal::month_len(c, y, m));
-    cal::to_jdn(c, Date::new(y, m, day))
+    Ok(Value::Date(cal::to_jdn(c, Date::new(y, m, day)), c))
+}
+
+fn add_days(jdn: i64, c: Calendar, days: i128) -> R<Value> {
+    if days.abs() > 4_000_000 {
+        return Err(date_range());
+    }
+    let j = jdn + days as i64;
+    if (1..=9999).contains(&cal::from_jdn(c, j).year) { Ok(Value::Date(j, c)) } else { Err(date_range()) }
+}
+
+/// The end of the input closes open brackets: `sqrt(2` works, as on most calculators.
+fn close(p: &mut P) -> R<()> {
+    match p.next() {
+        Some(Tok::RParen) | None => Ok(()),
+        Some(t) => Err(CalcError::Syntax(format!("unexpected: {}", t.text()))),
+    }
 }
 
 impl P {
+    fn new(t: Vec<Tok>) -> P {
+        P { t, i: 0, depth: 0, percent: (usize::MAX, 0) }
+    }
     fn peek(&self) -> Option<&Tok> {
         self.t.get(self.i)
     }
@@ -409,26 +513,38 @@ impl P {
             if self.is_op("<<") {
                 self.i += 1;
                 let r = self.plus()?;
-                l = int_op(&l, &r, |a, b| a.checked_shl(b as u32).ok_or(CalcError::Domain("shift too large".into())))?;
+                l = int_op(&l, &r, |a, b| {
+                    let n = u32::try_from(b).ok().filter(|n| *n < 127).ok_or_else(too_large)?;
+                    let v = a << n;
+                    if v >> n == a { Ok(v) } else { Err(too_large()) }
+                })?;
             } else if self.is_op(">>") {
                 self.i += 1;
                 let r = self.plus()?;
-                l = int_op(&l, &r, |a, b| a.checked_shr(b as u32).ok_or(CalcError::Domain("shift too large".into())))?;
+                l = int_op(&l, &r, |a, b| u32::try_from(b).ok().filter(|n| *n < 127).map(|n| a >> n).ok_or_else(too_large))?;
             } else {
                 return Ok(l);
             }
         }
     }
     fn plus(&mut self) -> R<Value> {
+        let from = self.i;
         let mut l = self.times()?;
+        let mut l_percent = self.percent == (from, self.i);
         loop {
             let plus = self.is_op("+");
             if !plus && !self.is_op("-") {
                 return Ok(l);
             }
             self.i += 1;
-            let r = self.times()?;
+            let from = self.i;
+            let mut r = self.times()?;
+            // "200 + 10%" adds ten percent of the 200 (but 10% + 5% is 15%).
+            if self.percent == (from, self.i) && !l_percent && matches!(l, Value::Num(_) | Value::Qty(..)) {
+                r = mul_values(l.clone(), r, "*")?;
+            }
             l = add_values(l, r, plus)?;
+            l_percent = false;
         }
     }
     fn times(&mut self) -> R<Value> {
@@ -455,12 +571,21 @@ impl P {
         }
     }
     fn unary(&mut self) -> R<Value> {
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            return Err(too_large());
+        }
+        let v = self.unary_inner();
+        self.depth -= 1;
+        v
+    }
+    fn unary_inner(&mut self) -> R<Value> {
         if self.is_op("-") {
             self.i += 1;
             return match self.unary()? {
                 Value::Num(n) => Ok(Value::Num(n.negate())),
                 Value::Qty(n, u) => Ok(Value::Qty(n.negate(), u)),
-                _ => Err(CalcError::Syntax("cannot negate".into())),
+                _ => Err(CalcError::Domain("not possible with a date or quantity".into())),
             };
         }
         if self.is_op("+") {
@@ -487,14 +612,15 @@ impl P {
         Ok(base)
     }
     fn postfix(&mut self) -> R<Value> {
+        let from = self.i;
         let mut v = self.primary()?;
         loop {
             if self.is_op("!") {
                 self.i += 1;
-                let Value::Num(n) = v else { return Err(CalcError::Domain("factorial of a non-number".into())) };
+                let Value::Num(n) = v else { return Err(CalcError::Domain("not possible with a date or quantity".into())) };
                 let k = n.as_int()?;
                 if !(0..=170).contains(&k) {
-                    return Err(CalcError::Domain("factorial out of range".into()));
+                    return Err(CalcError::Domain("factorials go from 0 to 170".into()));
                 }
                 let mut acc = Number::D(Decimal::ONE);
                 for i in 2..=k {
@@ -506,7 +632,7 @@ impl P {
                 // "x% of y"
                 let pct = match v {
                     Value::Num(n) => n.divide(Number::D(Decimal::from(100)))?,
-                    _ => return Err(CalcError::Domain("percent of a quantity".into())),
+                    _ => return Err(CalcError::Domain("not possible with a date or quantity".into())),
                 };
                 if self.is_op("of") {
                     self.i += 1;
@@ -514,21 +640,20 @@ impl P {
                     return mul_values(Value::Num(pct), rest, "*");
                 }
                 v = Value::Num(pct);
+                self.percent = (from, self.i);
             } else {
                 return Ok(v);
             }
         }
     }
     fn primary(&mut self) -> R<Value> {
-        let t = self.next().ok_or_else(|| CalcError::Syntax("unexpected end".into()))?;
+        let t = self.next().ok_or_else(|| CalcError::Syntax(UNFINISHED.into()))?;
         let v = match t {
             Tok::Num(n) => Value::Num(n),
             Tok::Date(j, c) => return Ok(Value::Date(j, c)),
             Tok::LParen => {
                 let v = self.expr()?;
-                if self.next() != Some(Tok::RParen) {
-                    return Err(CalcError::Syntax("missing )".into()));
-                }
+                close(self)?;
                 v
             }
             Tok::Ident(name) => {
@@ -555,9 +680,7 @@ impl P {
                             }
                         }
                     }
-                    if self.next() != Some(Tok::RParen) {
-                        return Err(CalcError::Syntax("missing )".into()));
-                    }
+                    close(self)?;
                     call(&lower, &args)?
                 } else if let Some(c) = constant(&name) {
                     Value::Num(c)
@@ -567,7 +690,7 @@ impl P {
                     return Err(CalcError::UnknownName(name));
                 }
             }
-            t => return Err(CalcError::Syntax(format!("unexpected {t:?}"))),
+            t => return Err(CalcError::Syntax(format!("unexpected: {}", t.text()))),
         };
         // A number followed by a unit: "5 km", "3.5 kg".
         if let Value::Num(n) = v
@@ -623,12 +746,14 @@ fn num_arg(args: &[Value], i: usize) -> R<Number> {
     match args.get(i) {
         Some(Value::Num(n)) => Ok(*n),
         Some(Value::Qty(n, u)) if u.dim == Dim::Angle => convert(*n, u, units::find("rad").expect("rad")),
-        _ => Err(CalcError::Syntax("number expected".into())),
+        Some(_) => Err(CalcError::Domain("not possible with a date or quantity".into())),
+        None => Err(CalcError::Syntax("a number is missing".into())),
     }
 }
 
 fn call(name: &str, args: &[Value]) -> R<Value> {
     let x = || num_arg(args, 0);
+    // NaN and infinity are turned into messages at the end of `evaluate`.
     let f = |g: fn(f64) -> f64| -> R<Value> { Ok(Value::Num(Number::from_f64(g(x()?.to_f64())))) };
     let dec = |n: Number| match n {
         Number::D(d) => Some(d),
@@ -638,7 +763,7 @@ fn call(name: &str, args: &[Value]) -> R<Value> {
         "sqrt" => {
             let v = x()?;
             if v.to_f64() < 0.0 {
-                return Err(CalcError::Domain("square root of a negative number".into()));
+                return Err(CalcError::Domain("the square root of a negative number is not real".into()));
             }
             dec(v).and_then(|d| d.sqrt()).map(|d| Number::D(d.normalize())).unwrap_or(Number::from_f64(v.to_f64().sqrt()))
         }
@@ -651,7 +776,7 @@ fn call(name: &str, args: &[Value]) -> R<Value> {
             let dp = args.get(1).map(|_| num_arg(args, 1)).transpose()?.map(|n| n.to_f64() as u32).unwrap_or(0);
             match x()? {
                 Number::D(d) => Number::D(match name {
-                    "round" => d.round_dp(dp),
+                    "round" => d.round_dp_with_strategy(dp, RoundingStrategy::MidpointAwayFromZero),
                     "floor" => d.floor(),
                     "ceil" => d.ceil(),
                     _ => d.trunc(),
@@ -666,7 +791,8 @@ fn call(name: &str, args: &[Value]) -> R<Value> {
         }
         "sin" => return f(f64::sin),
         "cos" => return f(f64::cos),
-        "tan" => return f(f64::tan),
+        // The floating-point cosine of 90° is not quite zero; the tangent would be a huge meaningless number.
+        "tan" => return f(|v| if v.cos().abs() < 1e-15 { f64::NAN } else { v.tan() }),
         "asin" => return f(f64::asin),
         "acos" => return f(f64::acos),
         "atan" => return f(f64::atan),
@@ -677,7 +803,7 @@ fn call(name: &str, args: &[Value]) -> R<Value> {
         "ln" | "log" | "log2" => {
             let v = x()?.to_f64();
             if v <= 0.0 {
-                return Err(CalcError::Domain("logarithm of a non-positive number".into()));
+                return Err(CalcError::Domain("logarithms need a positive number".into()));
             }
             Number::from_f64(match name {
                 "ln" => v.ln(),
@@ -688,7 +814,7 @@ fn call(name: &str, args: &[Value]) -> R<Value> {
         "min" | "max" | "sum" | "avg" => {
             let ns: Vec<Number> = (0..args.len()).map(|i| num_arg(args, i)).collect::<R<_>>()?;
             if ns.is_empty() {
-                return Err(CalcError::Syntax("no arguments".into()));
+                return Err(CalcError::Syntax("a number is missing".into()));
             }
             match name {
                 "min" => *ns.iter().min_by(|a, b| a.to_f64().total_cmp(&b.to_f64())).expect("non-empty"),
@@ -713,7 +839,7 @@ fn call(name: &str, args: &[Value]) -> R<Value> {
             } else if g == 0 {
                 0
             } else {
-                a / g * b
+                (a / g).checked_mul(b).ok_or_else(too_large)?
             })
         }
         _ => return Err(CalcError::UnknownName(name.into())),
@@ -723,7 +849,7 @@ fn call(name: &str, args: &[Value]) -> R<Value> {
 fn int_op(l: &Value, r: &Value, f: impl Fn(i128, i128) -> R<i128>) -> R<Value> {
     match (l, r) {
         (Value::Num(a), Value::Num(b)) => Ok(Value::Num(Number::int(f(a.as_int()?, b.as_int()?)?))),
-        _ => Err(CalcError::Domain("bitwise operations need whole numbers".into())),
+        _ => Err(CalcError::Domain("a whole number is needed".into())),
     }
 }
 
@@ -733,20 +859,18 @@ fn add_values(l: Value, r: Value, plus: bool) -> R<Value> {
         (Value::Num(a), Value::Num(b)) => Value::Num(op(a, b)),
         (Value::Qty(a, ua), Value::Qty(b, ub)) => Value::Qty(op(a, convert(b, ub, ua)?), ua),
         (Value::Date(j, c), Value::Qty(n, u)) if u.dim == Dim::Time => {
-            let sign = if plus { 1 } else { -1 };
+            // Far outside the range of dates, but safe to multiply.
+            let limit = |v: i128| v.clamp(-1 << 40, 1 << 40) * if plus { 1 } else { -1 };
             match u.symbol {
-                "month" => Value::Date(add_months(j, c, sign * n.as_int()? as i64), c),
-                "yr" => Value::Date(add_months(j, c, sign * 12 * n.as_int()? as i64), c),
-                _ => {
-                    let days = convert(n, u, units::find("d").expect("day"))?.to_f64().floor() as i64;
-                    Value::Date(j + sign * days, c)
-                }
+                "month" => add_months(j, c, limit(n.as_int()?))?,
+                "yr" => add_months(j, c, 12 * limit(n.as_int()?))?,
+                _ => add_days(j, c, limit(convert(n, u, units::find("d").expect("day"))?.to_f64().floor() as i128))?,
             }
         }
-        (Value::Date(j, c), Value::Num(n)) => Value::Date(j + if plus { 1 } else { -1 } * n.as_int()? as i64, c),
+        (Value::Date(j, c), Value::Num(n)) => add_days(j, c, n.as_int()?.clamp(-1 << 40, 1 << 40) * if plus { 1 } else { -1 })?,
         (Value::Date(a, _), Value::Date(b, _)) if !plus => Value::Qty(Number::int((a - b) as i128), units::find("d").expect("day")),
-        (Value::Num(_), Value::Qty(..)) | (Value::Qty(..), Value::Num(_)) => return Err(CalcError::Units("cannot add a number and a quantity".into())),
-        _ => return Err(CalcError::Units("incompatible values".into())),
+        (Value::Num(_), Value::Qty(..)) | (Value::Qty(..), Value::Num(_)) => return Err(CalcError::Units("a number and a quantity cannot be added".into())),
+        _ => return Err(CalcError::Domain("not possible with a date or quantity".into())),
     })
 }
 
@@ -769,12 +893,13 @@ fn mul_values(l: Value, r: Value, op: &str) -> R<Value> {
             let s = convert(b, ub, units::find("s").expect("s"))?;
             Value::Qty(m.divide(s)?, units::find("m/s").expect("m/s"))
         }
-        _ => return Err(CalcError::Units("unsupported unit combination".into())),
+        (Value::Date(..), _) | (_, Value::Date(..)) => return Err(CalcError::Domain("not possible with a date or quantity".into())),
+        _ => return Err(CalcError::Units("these units do not go together".into())),
     })
 }
 
 fn format_base(v: &Value, radix: u32) -> R<Value> {
-    let Value::Num(n) = v else { return Err(CalcError::Domain("whole number expected".into())) };
+    let Value::Num(n) = v else { return Err(CalcError::Domain("a whole number is needed".into())) };
     let i = n.as_int()?;
     let neg = i < 0;
     let u = i.unsigned_abs();
@@ -804,10 +929,19 @@ fn format_base(v: &Value, radix: u32) -> R<Value> {
 
 /// Evaluates one line of input.
 pub fn evaluate(input: &str) -> Result<Value, CalcError> {
+    let v = evaluate_line(input)?;
+    match v {
+        Value::Num(Number::F(f)) | Value::Qty(Number::F(f), _) if f.is_nan() => Err(CalcError::Domain("not defined here".into())),
+        Value::Num(Number::F(f)) | Value::Qty(Number::F(f), _) if f.is_infinite() => Err(too_large()),
+        v => Ok(v),
+    }
+}
+
+fn evaluate_line(input: &str) -> Result<Value, CalcError> {
     let src = normalize(input.trim());
     let src = src.trim_end_matches('=').trim();
     if src.is_empty() {
-        return Err(CalcError::Syntax("empty".into()));
+        return Err(CalcError::Syntax(UNFINISHED.into()));
     }
     let toks = lex(src)?;
     // "days between A and B"
@@ -815,26 +949,26 @@ pub fn evaluate(input: &str) -> Result<Value, CalcError> {
         && a.eq_ignore_ascii_case("days")
         && b.eq_ignore_ascii_case("between")
     {
-        let and =
-            toks.iter().position(|t| matches!(t, Tok::Ident(s) if s.eq_ignore_ascii_case("and"))).ok_or_else(|| CalcError::Syntax("expected 'and'".into()))?;
-        let mut p1 = P { t: toks[2..and].to_vec(), i: 0 };
-        let mut p2 = P { t: toks[and + 1..].to_vec(), i: 0 };
+        let and = toks.iter().position(|t| matches!(t, Tok::Ident(s) if s.eq_ignore_ascii_case("and"))).ok_or_else(|| CalcError::Syntax(UNFINISHED.into()))?;
+        let mut p1 = P::new(toks[2..and].to_vec());
+        let mut p2 = P::new(toks[and + 1..].to_vec());
         return match (p1.expr()?, p2.expr()?) {
             (Value::Date(x, _), Value::Date(y, _)) => Ok(Value::Qty(Number::int((y - x).abs() as i128), units::find("d").expect("day"))),
-            _ => Err(CalcError::Syntax("dates expected".into())),
+            _ => Err(CalcError::Syntax("a date is needed".into())),
         };
     }
-    let mut p = P { t: toks, i: 0 };
+    let mut p = P::new(toks);
     let v = p.expr()?;
     if p.at_keyword() {
         p.i += 1;
         let target = match p.next() {
             Some(Tok::Ident(s)) => s,
-            _ => return Err(CalcError::Syntax("expected a target after 'in'".into())),
+            Some(t) => return Err(CalcError::Syntax(format!("unexpected: {}", t.text()))),
+            None => return Err(CalcError::Syntax(UNFINISHED.into())),
         };
         let lower = target.to_lowercase();
-        if p.peek().is_some() {
-            return Err(CalcError::Syntax("unexpected input after the target".into()));
+        if let Some(t) = p.peek() {
+            return Err(CalcError::Syntax(format!("unexpected: {}", t.text())));
         }
         return match lower.as_str() {
             "hex" | "hexadecimal" => format_base(&v, 16),
@@ -842,7 +976,7 @@ pub fn evaluate(input: &str) -> Result<Value, CalcError> {
             "oct" | "octal" => format_base(&v, 8),
             "dec" | "decimal" => format_base(&v, 10).map(|_| v.clone()).and_then(|v| match v {
                 Value::Num(n) => Ok(Value::Num(n)),
-                _ => Err(CalcError::Domain("number expected".into())),
+                _ => Err(CalcError::Domain("a whole number is needed".into())),
             }),
             "jalali" | "persian" | "shamsi" | "solar" | "شمسی" => as_calendar(v, Calendar::Jalali),
             "gregorian" | "miladi" | "میلادی" => as_calendar(v, Calendar::Gregorian),
@@ -852,22 +986,21 @@ pub fn evaluate(input: &str) -> Result<Value, CalcError> {
                 match v {
                     Value::Qty(n, from) => Ok(Value::Qty(convert(n, from, u)?, u)),
                     Value::Num(n) => Ok(Value::Qty(n, u)),
-                    _ => Err(CalcError::Units("cannot convert".into())),
+                    _ => Err(CalcError::Domain("not possible with a date or quantity".into())),
                 }
             }
         };
     }
-    if p.peek().is_some() {
-        return Err(CalcError::Syntax(format!("unexpected {:?}", p.peek().expect("some"))));
+    if let Some(t) = p.peek() {
+        return Err(CalcError::Syntax(format!("unexpected: {}", t.text())));
     }
-    let _ = to_base;
     Ok(v)
 }
 
 fn as_calendar(v: Value, c: Calendar) -> R<Value> {
     match v {
         Value::Date(j, _) => Ok(Value::Date(j, c)),
-        _ => Err(CalcError::Syntax("a date is expected".into())),
+        _ => Err(CalcError::Syntax("a date is needed".into())),
     }
 }
 
@@ -939,6 +1072,14 @@ pub fn format_number(n: Number, f: Format) -> String {
     }
 }
 
+/// A plain number with every digit it has (to go on calculating with it: 1/3 → ×3 gives 1 again).
+pub fn all_digits(n: Number) -> String {
+    match n {
+        Number::D(d) => d.normalize().to_string(),
+        Number::F(v) => format!("{v:e}"),
+    }
+}
+
 pub fn format_value(v: &Value, f: Format) -> String {
     match v {
         Value::Num(n) => format_number(*n, f),
@@ -963,7 +1104,11 @@ pub fn format_value(v: &Value, f: Format) -> String {
                 Calendar::Gregorian => format!("{}-{:02}-{:02}", d.year, d.month, d.day),
                 _ => format!("{}/{:02}/{:02}", d.year, d.month, d.day),
             };
-            let suffix = if *c == Calendar::Islamic { " AH" } else { "" };
+            let suffix = match (*c == Calendar::Islamic, f.persian_names) {
+                (true, true) => " قمری",
+                (true, false) => " AH",
+                _ => "",
+            };
             let comma = if f.persian_names { "،" } else { "," };
             format!("{} ({wd}{comma} {} {mn} {}){suffix}", digits(iso), digits(d.day.to_string()), digits(d.year.to_string()))
         }
@@ -973,8 +1118,12 @@ pub fn format_value(v: &Value, f: Format) -> String {
 impl Number {
     /// Rounds unit-conversion noise (e.g. 0.30000000000000004) for display.
     fn from_f64_round(n: Number) -> Number {
+        let small = n.to_f64().abs() < 0.01;
         match n {
+            // Ten decimals would show 1 nm as 0 km.
+            Number::D(d) if small => Number::D(d.round_sf(10).unwrap_or(d).normalize()),
             Number::D(d) => Number::D(d.round_dp(10).normalize()),
+            Number::F(v) if small || v.abs() > 1e15 => Number::F(v),
             Number::F(v) => Number::from_f64((v * 1e10).round() / 1e10),
         }
     }

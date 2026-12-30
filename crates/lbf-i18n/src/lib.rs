@@ -77,17 +77,14 @@ fn build_bundle(lang: &str, app: &[(&str, &str)]) -> FluentBundle<FluentResource
     // No FSI/PDI isolation marks: GDI-drawn controls (list views, labels) render them as boxes,
     // and Windows controls already apply the bidi algorithm to mixed-direction text.
     b.set_use_isolating(false);
+    // The tool's texts come second and replace shared ones of the same name.
     for (l, src) in COMMON.iter().chain(app.iter()) {
         if *l == lang {
-            match FluentResource::try_new(src.to_string()) {
-                Ok(r) => {
-                    let _ = b.add_resource(r);
-                }
-                Err((r, _errors)) => {
-                    debug_assert!(false, "FTL syntax errors in {l}: {_errors:?}");
-                    let _ = b.add_resource(r);
-                }
-            }
+            let r = FluentResource::try_new(src.to_string()).unwrap_or_else(|(r, _errors)| {
+                debug_assert!(false, "FTL syntax errors in {l}: {_errors:?}");
+                r
+            });
+            b.add_resource_overriding(r);
         }
     }
     b
@@ -220,6 +217,14 @@ pub fn ltr(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_tools_text_wins_over_a_shared_one() {
+        let b = build_bundle("en", &[("en", "done = Renamed { $n } items\n")]);
+        let mut a = FluentArgs::new();
+        a.set("n", FluentValue::from("5"));
+        assert_eq!(format(&b, "done", Some(&a)).unwrap(), "Renamed 5 items");
+        assert_eq!(format(&build_bundle("en", &[]), "done", None).unwrap(), "Done");
+    }
     #[test]
     fn rtl_detection() {
         assert!(is_rtl_language("fa-IR"));

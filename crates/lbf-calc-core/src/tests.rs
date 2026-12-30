@@ -72,3 +72,79 @@ fn dates() {
     assert_eq!(ev("1403/12/30 + 1 month"), "1404/01/30 (Saturday, 30 Farvardin 1404)");
     assert_eq!(ev("days between 2026-01-01 and 2026-12-22"), "355 d");
 }
+
+#[test]
+fn everyday_expectations() {
+    // Percent after + and − is a share of what stands before it.
+    assert_eq!(ev("100 + 10%"), "110");
+    assert_eq!(ev("250 - 20%"), "200");
+    assert_eq!(ev("80 kg + 5%"), "84 kg");
+    assert_eq!(ev("100 + 10% + 10%"), "121");
+    assert_eq!(ev("10% + 5%"), "0.15");
+    assert_eq!(ev("200 * 10%"), "20");
+    assert_eq!(ev("100 + 10% * 5"), "100.5");
+    assert_eq!(ev("5 + 15% of 80"), "17");
+    assert_eq!((ev("round(2.5)"), ev("round(-2.5)"), ev("round(1.005, 2)")), ("3".into(), "-3".into(), "1.01".into()));
+    // Open brackets close at the end.
+    assert_eq!(ev("sqrt(16"), "4");
+    assert_eq!(ev("2*(3+(4"), "14");
+    assert_eq!(ev("1 nm in km"), "0.000000000001 km");
+    assert_eq!(ev("1e-7 * 1e-7 * 1e14"), "1");
+    assert_eq!(ev("1.23456789e-10 * 1e10"), "1.23456789");
+    // Going on with a rounded result.
+    let Ok(Value::Num(third)) = evaluate("1/3") else { panic!() };
+    assert_eq!(ev(&format!("{}*3", all_digits(third))), "1");
+}
+
+#[test]
+fn says_what_is_wrong() {
+    for (input, message) in [
+        ("5 +", "unfinished"),
+        ("", "unfinished"),
+        ("5 km in", "unfinished"),
+        ("days between 2026-01-01", "unfinished"),
+        ("2 )", "unexpected: )"),
+        ("()", "unexpected: )"),
+        ("5 $", "unexpected: $"),
+        ("1.2.3", "not a number: 1.2.3"),
+        ("2026-02-30", "no such date: 2026-02-30"),
+        ("2026/13/01 + 1 day", "no such date: 2026/13/01"),
+        ("foo + 1", "unknown name: foo"),
+        ("5 kg in km", "these units do not go together: kg → km"),
+        ("5 kg * 2 km", "these units do not go together"),
+        ("5 + 2 km", "a number and a quantity cannot be added"),
+        ("(2 km)^2", "powers of quantities are not supported"),
+        ("sqrt()", "a number is missing"),
+        ("1.5 & 1", "a whole number is needed"),
+        ("5 to jalali", "a date is needed"),
+        ("-2026-01-01", "not possible with a date or quantity"),
+        ("sqrt(-1)", "the square root of a negative number is not real"),
+        ("ln(0)", "logarithms need a positive number"),
+        ("171!", "factorials go from 0 to 170"),
+        ("tan(90 deg)", "not defined here"),
+        ("asin(2)", "not defined here"),
+        ("2^99999", "the result is too large"),
+        ("1 << 4294967296", "the result is too large"),
+        ("5 << 126", "the result is too large"),
+        ("1 << -1", "the result is too large"),
+        ("lcm(79228162514264337593543950335, 79228162514264337593543950334)", "the result is too large"),
+        ("2026-01-01 + 99999999999 days", "dates go from year 1 to 9999"),
+        ("1403/12/30 - 0xFFFFFFFFFFFFFFFF days", "dates go from year 1 to 9999"),
+        ("2026-01-01 + 0xFFFFFFFFFFFFFFFF years", "dates go from year 1 to 9999"),
+        ("5/0", "division by zero"),
+    ] {
+        let e = evaluate(input).expect_err(input);
+        assert_eq!(e.to_string(), message, "{input}");
+        assert_ne!(e.key().0, "calc-error", "{input}: every message has a key");
+        assert_eq!(e.is_unfinished(), message == "unfinished");
+    }
+    assert_eq!(evaluate("foo").unwrap_err().key(), ("calc-unknown-name", "foo".into()));
+}
+
+#[test]
+fn deep_nesting_is_refused_not_fatal() {
+    for s in ["(".repeat(20_000), "-".repeat(20_000) + "1", "2^".repeat(20_000) + "1", "sqrt(".repeat(5_000)] {
+        assert!(evaluate(&s).is_err());
+    }
+    assert_eq!(ev(&("(".repeat(60) + "7" + &")".repeat(60))), "7");
+}

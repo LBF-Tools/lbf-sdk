@@ -43,7 +43,9 @@ pub fn save_window_png(hwnd: HWND, out: &Path) -> Result<(u32, u32), String> {
         }
         // RTL (mirrored) windows render flipped into a left-to-right DC; flip back.
         let ex = windows::Win32::UI::WindowsAndMessaging::GetWindowLongW(hwnd, windows::Win32::UI::WindowsAndMessaging::GWL_EXSTYLE) as u32;
-        if ex & 0x0040_0000 != 0 {
+        let style = windows::Win32::UI::WindowsAndMessaging::GetWindowLongW(hwnd, windows::Win32::UI::WindowsAndMessaging::GWL_STYLE) as u32;
+        // Windows without a frame come out as they are.
+        if ex & 0x0040_0000 != 0 && style & 0x00C4_0000 != 0 {
             for row in rgba.chunks_mut(w as usize * 4) {
                 let px: &mut [[u8; 4]] = std::slice::from_raw_parts_mut(row.as_mut_ptr() as *mut [u8; 4], w as usize);
                 px.reverse();

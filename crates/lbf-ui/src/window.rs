@@ -76,6 +76,15 @@ impl Win {
     pub fn s(&self, v: i32) -> i32 {
         scale(v, self.dpi())
     }
+    /// Undoes the mirroring of right-to-left languages: for windows that show pictures or the screen itself. Call it before
+    /// the window is shown.
+    pub fn keep_ltr(&self) {
+        // SAFETY: style change on our own window.
+        unsafe {
+            let ex = GetWindowLongW(self.hwnd, GWL_EXSTYLE) as u32 & !WS_EX_LAYOUTRTL.0;
+            SetWindowLongW(self.hwnd, GWL_EXSTYLE, ex as i32);
+        }
+    }
     pub fn client_rect(&self) -> Rect {
         let mut r = RECT::default();
         // SAFETY: valid out-pointer.

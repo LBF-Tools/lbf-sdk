@@ -296,7 +296,9 @@ pub fn apply_control(hwnd: HWND, kind: CtlKind) {
             set(if dark { Some("DarkMode_Explorer") } else { None });
             crate::check::install(hwnd);
         }
-        CtlKind::Static | CtlKind::Progress | CtlKind::Other => {}
+        // The bar of the copy window of Explorer; without it the empty part is white.
+        CtlKind::Progress => set(if dark { Some("DarkMode_CopyEngine") } else { None }),
+        CtlKind::Static | CtlKind::Other => {}
     }
 }
 

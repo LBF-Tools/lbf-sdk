@@ -9,7 +9,7 @@
 pub mod find;
 
 use serde::{Serialize, de::DeserializeOwned};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
@@ -87,6 +87,34 @@ impl std::io::Write for Pipe<'_> {
     }
 }
 
+/// Waits until something can be read. False: nothing came in time, or the other side is gone.
+fn readable(p: &Owned, wait: Duration) -> bool {
+    let deadline = Instant::now() + wait;
+    let mut pause = 1;
+    loop {
+        let mut n = 0u32;
+        // SAFETY: plain query of our pipe handle.
+        if unsafe { PeekNamedPipe(p.0, None, 0, None, Some(&mut n), None) }.is_err() {
+            return false;
+        }
+        if n > 0 {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(pause));
+        pause = (pause * 2).min(16);
+    }
+}
+
+/// Longest wait for the request of a client that has connected: a silent one must not block the others.
+const REQUEST_WAIT: Duration = Duration::from_secs(2);
+/// Longest wait for an answer.
+const REPLY_WAIT: Duration = Duration::from_secs(15);
+/// Longest request; the rest of a longer one is not read.
+const MAX_REQUEST: u64 = 16 * 1024 * 1024;
+
 /// Serves requests on `pipe` until `stop` is set: `handle(request line) -> reply line`. Runs on the calling thread.
 pub fn serve(pipe: &str, stop: &AtomicBool, handle: &dyn Fn(&str) -> String) -> Result<(), String> {
     let name = lbf_win::wide(pipe);
@@ -121,7 +149,7 @@ pub fn serve(pipe: &str, stop: &AtomicBool, handle: &dyn Fn(&str) -> String) -> 
                 continue;
             }
             let mut line = String::new();
-            if BufReader::new(Pipe(&p)).read_line(&mut line).is_ok() && !line.trim().is_empty() {
+            if readable(&p, REQUEST_WAIT) && BufReader::new(Pipe(&p).take(MAX_REQUEST)).read_line(&mut line).is_ok() && !line.trim().is_empty() {
                 let mut reply = handle(line.trim());
                 reply.push('\n');
                 let mut w = Pipe(&p);
@@ -166,6 +194,9 @@ pub fn call<Q: Serialize, R: DeserializeOwned>(pipe: &str, req: &Q, wait: Durati
     line.push('\n');
     let mut w = Pipe(&h);
     w.write_all(line.as_bytes()).ok()?;
+    if !readable(&h, REPLY_WAIT) {
+        return None;
+    }
     let mut reply = String::new();
     BufReader::new(Pipe(&h)).read_line(&mut reply).ok()?;
     serde_json::from_str(reply.trim()).ok()
@@ -198,5 +229,54 @@ mod tests {
         let t0 = Instant::now();
         assert!(call::<_, serde_json::Value>(&pipe_name("Nobody.Home"), &1, Duration::from_millis(100)).is_none());
         assert!(t0.elapsed() < Duration::from_secs(1));
+    }
+}
+
+#[cfg(test)]
+mod wait_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn a_silent_client_does_not_block_the_others() {
+        let pipe = format!(r"\\.\pipe\LBF.Test.Silent.{}", std::process::id());
+        let stop = Arc::new(AtomicBool::new(false));
+        let (p2, s2) = (pipe.clone(), Arc::clone(&stop));
+        let server = std::thread::spawn(move || serve(&p2, &s2, &|l| format!("\"{}\"", l.trim_matches('"').to_uppercase())));
+        let ask = |wait: u64| call::<_, String>(&pipe, &"hi", Duration::from_secs(wait));
+        let t = Instant::now();
+        while ask(1).as_deref() != Some("HI") {
+            assert!(t.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // Connects and says nothing.
+        let name = lbf_win::wide(&pipe);
+        // SAFETY: a plain client connection, wrapped.
+        let silent = unsafe {
+            loop {
+                let h = CreateFileW(
+                    PCWSTR(name.as_ptr()),
+                    (GENERIC_READ | GENERIC_WRITE).0,
+                    FILE_SHARE_NONE,
+                    None,
+                    OPEN_EXISTING,
+                    FILE_FLAGS_AND_ATTRIBUTES(0),
+                    None,
+                );
+                if let Ok(h) = h {
+                    break Owned(h);
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let t = Instant::now();
+        while ask(5).as_deref() != Some("HI") {
+            assert!(t.elapsed() < Duration::from_secs(8), "blocked");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        drop(silent);
+        stop.store(true, Ordering::Relaxed);
+        wake(&pipe);
+        server.join().unwrap().unwrap();
     }
 }

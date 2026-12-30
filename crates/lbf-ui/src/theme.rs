@@ -284,8 +284,12 @@ pub fn apply_control(hwnd: HWND, kind: CtlKind) {
             let _ = SetWindowTheme(hwnd, a.as_ref().map(|v| PCWSTR(v.as_ptr())).unwrap_or(PCWSTR::null()), PCWSTR::null());
         }
     };
+    // SAFETY: plain query (ES_MULTILINE).
+    let multiline = unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowLongW(hwnd, windows::Win32::UI::WindowsAndMessaging::GWL_STYLE) } & 0x4 != 0;
     match kind {
         CtlKind::Button | CtlKind::ListView => set(Some(if dark { "DarkMode_Explorer" } else { "Explorer" })),
+        // The style of text boxes has no dark scroll bars; boxes with several lines need them.
+        CtlKind::Edit if dark && multiline => set(Some("DarkMode_Explorer")),
         CtlKind::Edit | CtlKind::Combo => set(if dark { Some("DarkMode_CFD") } else { None }),
         // Themed check boxes ignore text colors: in dark mode `check` paints the label itself.
         CtlKind::Check => {

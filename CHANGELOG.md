@@ -14,6 +14,7 @@
 - `lbf-calc-core`: everyday percentages (`100 + 10%`), impossible dates reported, rounding away from zero, open brackets
   close by themselves, limits on nesting and dates, translatable messages (`CalcError::key`), `all_digits`, `Number::to_int`.
 - `lbf-i18n`: a tool's text replaces a shared one of the same name (LBF Copy's buttons said "Add files…").
+- `lbf-ui`: `picture`: pictures the right way round in windows of right-to-left languages.
 - `lbf-ui`: `Win::keep_ltr` for windows that show pictures.
 - `lbf-ui`: progress bars are dark in dark mode.
 - `lbf-bench`: `args` in `budgets.toml` says how to start a program for measuring.

@@ -21,6 +21,7 @@ pub mod hotkey;
 pub mod icons;
 pub mod layout;
 pub mod listview;
+pub mod picture;
 pub mod post;
 pub mod theme;
 pub mod tray;

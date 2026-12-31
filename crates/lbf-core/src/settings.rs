@@ -6,8 +6,16 @@ use std::path::Path;
 
 /// Loads `path`, falling back to `T::default()` when missing or unreadable.
 /// Unknown keys are ignored and missing keys take defaults (use `#[serde(default)]`).
+/// A damaged file is kept as `<name>.toml.broken`, because the next save replaces it.
 pub fn load<T: DeserializeOwned + Default>(path: &Path) -> T {
-    std::fs::read_to_string(path).ok().and_then(|s| toml::from_str(&s).ok()).unwrap_or_default()
+    let Ok(bytes) = std::fs::read(path) else { return T::default() };
+    match std::str::from_utf8(&bytes).ok().and_then(|s| toml::from_str(s).ok()) {
+        Some(v) => v,
+        None => {
+            let _ = std::fs::write(path.with_extension("toml.broken"), &bytes);
+            T::default()
+        }
+    }
 }
 
 /// Saves atomically: write a temp file next to the target, then rename over it.
@@ -17,7 +25,11 @@ pub fn save<T: Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     let tmp = path.with_extension("toml.tmp");
-    std::fs::write(&tmp, text)?;
+    let mut f = std::fs::File::create(&tmp)?;
+    std::io::Write::write_all(&mut f, text.as_bytes())?;
+    // On the drive before it replaces the old file: a power cut leaves one or the other, never an empty one.
+    f.sync_all()?;
+    drop(f);
     std::fs::rename(&tmp, path)
 }
 
@@ -67,6 +79,10 @@ mod tests {
         std::fs::write(&f, "theme = \"light\"\nunknown = 1\n").unwrap();
         assert_eq!(load::<CommonSettings>(&f), CommonSettings { language: None, theme: ThemePref::Light });
         assert_eq!(load::<CommonSettings>(&dir.join("missing.toml")), CommonSettings::default());
+        assert!(!dir.join("common.toml.broken").exists());
+        std::fs::write(&f, "theme = \"li").unwrap();
+        assert_eq!(load::<CommonSettings>(&f), CommonSettings::default());
+        assert_eq!(std::fs::read(dir.join("common.toml.broken")).unwrap(), b"theme = \"li");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

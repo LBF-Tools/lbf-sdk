@@ -391,7 +391,11 @@ unsafe fn handle(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
         if msg == WM_NCDESTROY {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             let main = st.spec.main;
-            drop(Box::from_raw(st as *const State as *mut State));
+            // A handler that destroys its own window is still running: its memory has to stay (this small leak is the
+            // price; `on_destroy` was not called either, so better use `Win::close`).
+            if st.handler.try_borrow_mut().is_ok() {
+                drop(Box::from_raw(st as *const State as *mut State));
+            }
             if main {
                 PostQuitMessage(0);
             }

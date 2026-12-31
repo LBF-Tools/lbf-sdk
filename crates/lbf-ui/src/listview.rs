@@ -214,6 +214,11 @@ impl ListView {
 
     /// Handles `NM_CUSTOMDRAW` for this list: colors `col` (or the whole row if `None`)
     /// with the row's stored color. Call from `Handler::on_notify`.
+    fn is_selected(&self, row: i32) -> bool {
+        // SAFETY: plain query of our own control.
+        unsafe { SendMessageW(self.0, LVM_GETITEMSTATE, Some(WPARAM(row as usize)), Some(LPARAM(LVIS_SELECTED.0 as isize))).0 != 0 }
+    }
+
     pub fn custom_draw(&self, lparam: LPARAM, col: Option<i32>) -> LRESULT {
         // SAFETY: NM_CUSTOMDRAW from a list view carries NMLVCUSTOMDRAW.
         let cd = unsafe { &mut *(lparam.0 as *mut NMLVCUSTOMDRAW) };
@@ -222,6 +227,14 @@ impl ListView {
             return LRESULT(CDRF_NOTIFYITEMDRAW as isize);
         }
         if stage == CDDS_ITEMPREPAINT {
+            // With the keyboard somewhere else (a search box above the list), Windows shows the selected row of a dark list
+            // in a grey that is hardly different from the rest.
+            // SAFETY: plain queries of our own control.
+            let away = theme::is_dark() && unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetFocus() } != self.0;
+            if away && self.is_selected(cd.nmcd.dwItemSpec as i32) {
+                cd.nmcd.uItemState = NMCUSTOMDRAW_DRAW_STATE_FLAGS(cd.nmcd.uItemState.0 & !CDIS_SELECTED.0);
+                cd.clrTextBk = windows::Win32::Foundation::COLORREF(0x0070_4A20);
+            }
             if col.is_some() {
                 return LRESULT(CDRF_NOTIFYSUBITEMDRAW as isize);
             }

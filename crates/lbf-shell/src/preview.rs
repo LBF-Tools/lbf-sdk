@@ -4,7 +4,7 @@
 
 use std::path::Path;
 use windows::Win32::Foundation::{HWND, RECT};
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER, CLSIDFromString, CoCreateInstance, STGM_READ, STGM_SHARE_DENY_NONE};
+use windows::Win32::System::Com::{CLSCTX_LOCAL_SERVER, CLSIDFromString, CoCreateInstance, STGM_READ, STGM_SHARE_DENY_NONE};
 use windows::Win32::UI::Shell::PropertiesSystem::{IInitializeWithFile, IInitializeWithStream};
 use windows::Win32::UI::Shell::*;
 use windows::core::{GUID, Interface, PCWSTR, w};
@@ -38,8 +38,8 @@ impl Hosted {
         let wpath = lbf_win::wide::wide_path(path);
         // SAFETY: COM activation and initialization with local, valid arguments.
         unsafe {
-            let ph: IPreviewHandler =
-                CoCreateInstance(clsid, None, CLSCTX_LOCAL_SERVER).or_else(|_| CoCreateInstance(clsid, None, CLSCTX_INPROC_SERVER)).ok()?;
+            // Only in a process of its own: a handler that crashes must not take us with it.
+            let ph: IPreviewHandler = CoCreateInstance(clsid, None, CLSCTX_LOCAL_SERVER).ok()?;
             let mut ok = false;
             if let Ok(i) = ph.cast::<IInitializeWithFile>() {
                 ok = i.Initialize(PCWSTR(wpath.as_ptr()), STGM_READ.0).is_ok();

@@ -3,7 +3,7 @@
 //!
 //! * **Gregorian** — proleptic.
 //! * **Jalali / Solar Hijri** (Iran's official calendar) — the Borkowski algorithm as
-//!   used by jalaali-js (MIT); exact for years 1178–3177 AP.
+//!   used by jalaali-js (MIT); the same as the astronomical calendar up to 1502 AP; a few later years start a day off.
 //! * **Islamic (tabular, civil epoch)** — arithmetic approximation. Official Hijri dates
 //!   (Iran, Umm al-Qura, moon sighting) can differ by a day or two.
 //!
@@ -262,9 +262,9 @@ pub fn first_weekday(cal: Calendar) -> u32 {
     }
 }
 
-/// Fixed official holidays of Iran in the Jalali calendar (month, day). Lunar
+/// Fixed official holidays of Iran in the Jalali calendar (month, day); 30 Esfand exists in leap years only. Lunar
 /// (Hijri) holidays depend on moon sighting and are not included here.
-pub const IRAN_FIXED_HOLIDAYS: &[(u32, u32)] = &[(1, 1), (1, 2), (1, 3), (1, 4), (1, 12), (1, 13), (3, 14), (3, 15), (11, 22), (12, 29)];
+pub const IRAN_FIXED_HOLIDAYS: &[(u32, u32)] = &[(1, 1), (1, 2), (1, 3), (1, 4), (1, 12), (1, 13), (3, 14), (3, 15), (11, 22), (12, 29), (12, 30)];
 
 #[cfg(test)]
 mod tests {

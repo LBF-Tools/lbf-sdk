@@ -14,6 +14,14 @@
 - `lbf-calc-core`: everyday percentages (`100 + 10%`), impossible dates reported, rounding away from zero, open brackets
   close by themselves, limits on nesting and dates, translatable messages (`CalcError::key`), `all_digits`, `Number::to_int`.
 - `lbf-i18n`: a tool's text replaces a shared one of the same name (LBF Copy's buttons said "Add files…").
+- `lbf-ui`: a tray icon survives a restart of Explorer; a click on it counts once (menus opened twice); "&" is shown in menus;
+  the selected row of a dark list can be seen while the keyboard is in a search box.
+- `lbf-ui`: news about monitors, sleep and the clipboard that arrive while a menu is open are delivered afterwards.
+- `lbf-core`: settings that exist but cannot be read are not replaced by defaults.
+- `lbf-shell`: preview handlers only run in a process of their own.
+- `lbf-win`: restarting a stopped service starts it; a service that does not reach the wanted state is an error.
+- `lbf-calendar`: 30 Esfand is a holiday.
+- `lbf-bench`: `--tolerance` is for times; memory and size may be at most 10 % over.
 - `lbf-core`: settings survive a power cut; a damaged settings file is kept as `….toml.broken`.
 - `lbf-ui`: a window that destroys itself while it handles a message no longer uses freed memory.
 - `lbf-ui`: `picture`: pictures the right way round in windows of right-to-left languages.

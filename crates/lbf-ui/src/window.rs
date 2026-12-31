@@ -401,8 +401,13 @@ unsafe fn handle(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
             }
             return DefWindowProcW(hwnd, msg, wparam, lparam);
         }
-        if let Some(Some(r)) = call(st, |h| h.on_message(w, msg, wparam, lparam)) {
-            return r;
+        match call(st, |h| h.on_message(w, msg, wparam, lparam)) {
+            Some(Some(r)) => return r,
+            // News that arrive while a menu or dialog is open: monitors, sleep, sign-in, clipboard. (0x8013 carries a pointer.)
+            None if matches!(msg, WM_DISPLAYCHANGE | WM_WTSSESSION_CHANGE | WM_CLIPBOARDUPDATE) || (msg == WM_POWERBROADCAST && wparam.0 != 0x8013) => {
+                st.late.borrow_mut().push(Late::Message(msg, wparam, lparam));
+            }
+            _ => {}
         }
         // Shared settings changed (e.g. by LBF Hub): follow the new theme live.
         if msg == lbf_core::broadcast::settings_changed_message() {
@@ -526,6 +531,7 @@ unsafe fn handle(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                 call(st, |h| h.on_destroy(w));
                 LRESULT(0)
             }
+            m if m >= WM_APP && crate::tray::is_echo(m, lparam.0) => LRESULT(0),
             m if m >= WM_APP => {
                 if call(st, |h| h.on_app(w, m, wparam, lparam)).is_none() {
                     st.late.borrow_mut().push(Late::Message(msg, wparam, lparam));

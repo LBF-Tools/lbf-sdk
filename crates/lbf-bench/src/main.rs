@@ -226,18 +226,19 @@ fn cmd_run(o: &Opts) -> i32 {
     println!("handles           {}", samples[0].handles);
     println!("exe size MB       {size_mb:.2}");
     let Some(sb) = budget else { return 0 };
-    let tol = 1.0 + o.tolerance / 100.0;
+    // Times vary a lot on hosted machines; memory and size hardly do.
+    let (time_tol, tol) = (1.0 + o.tolerance / 100.0, 1.0 + o.tolerance.min(10.0) / 100.0);
     let mut failed = false;
-    let mut check = |name: &str, actual: f64, budget: Option<f64>| {
+    let mut check = |name: &str, actual: f64, budget: Option<f64>, tol: f64| {
         if let Some(limit) = budget {
             let ok = actual <= limit * tol;
             println!("budget {name:<16} {actual:>8.2} / {limit:<8.2} {}", if ok { "OK" } else { "OVER" });
             failed |= !ok;
         }
     };
-    check("cold_start_ms", start, sb.cold_start_ms);
-    check("idle_private_mb", private, sb.idle_private_mb);
-    check("exe_size_mb", size_mb, sb.exe_size_mb);
+    check("cold_start_ms", start, sb.cold_start_ms, time_tol);
+    check("idle_private_mb", private, sb.idle_private_mb, tol);
+    check("exe_size_mb", size_mb, sb.exe_size_mb, tol);
     i32::from(failed)
 }
 

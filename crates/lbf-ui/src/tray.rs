@@ -23,6 +23,21 @@ pub struct TrayIcon {
     hwnd: HWND,
     id: u32,
     callback: u32,
+    serial: u64,
+}
+
+/// An icon that is there now: (window, id, callback message, which `TrayIcon` it belongs to).
+type Live = (isize, u32, u32, u64);
+
+thread_local! {
+    static LIVE: std::cell::RefCell<Vec<Live>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Windows reports a click on a tray icon twice: as the plain mouse message and as `NIN_SELECT` or `WM_CONTEXTMENU`. Tools get
+/// only the second one; otherwise a menu would open again as soon as it is closed.
+pub(crate) fn is_echo(msg: u32, lparam: isize) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{WM_LBUTTONUP, WM_RBUTTONUP};
+    matches!((lparam & 0xFFFF) as u32, WM_LBUTTONUP | WM_RBUTTONUP) && LIVE.with_borrow(|l| l.iter().any(|i| i.2 == msg))
 }
 
 fn data(hwnd: HWND, id: u32) -> NOTIFYICONDATAW {
@@ -38,7 +53,13 @@ fn set_tip(d: &mut NOTIFYICONDATAW, tip: &str) {
 impl TrayIcon {
     /// Adds an icon; clicks arrive as `callback` messages (NOTIFYICON_VERSION_4 semantics).
     pub fn add(hwnd: HWND, id: u32, callback: u32, icon: HICON, tip: &str) -> TrayIcon {
-        let t = TrayIcon { hwnd, id, callback };
+        let serial = LIVE.with_borrow_mut(|l| {
+            let serial = l.iter().map(|i| i.3).max().unwrap_or(0) + 1;
+            l.retain(|i| (i.0, i.1) != (hwnd.0 as isize, id));
+            l.push((hwnd.0 as isize, id, callback, serial));
+            serial
+        });
+        let t = TrayIcon { hwnd, id, callback, serial };
         t.readd(icon, tip);
         t
     }
@@ -94,6 +115,13 @@ impl TrayIcon {
 
 impl Drop for TrayIcon {
     fn drop(&mut self) {
+        // After Explorer has restarted, tools add the icon again and only then let go of the old `TrayIcon`: that must not
+        // take the new icon away.
+        let mine = |i: &Live| i.0 == self.hwnd.0 as isize && i.1 == self.id && i.3 == self.serial;
+        if !LIVE.with_borrow(|l| l.iter().any(mine)) {
+            return;
+        }
+        LIVE.with_borrow_mut(|l| l.retain(|i| !mine(i)));
         let d = data(self.hwnd, self.id);
         // SAFETY: removal by owner/id.
         unsafe {
@@ -105,12 +133,12 @@ impl Drop for TrayIcon {
 /// A popup menu item: `Some((id, text))` or `None` for a separator.
 pub type MenuItem<'a> = Option<(u16, &'a str)>;
 
-/// Shows a context menu at the cursor; returns the chosen id.
+/// Shows a context menu at the cursor (an "&" in a text is shown as it is); returns the chosen id.
 pub fn popup_menu(owner: HWND, items: &[MenuItem]) -> Option<u16> {
     // SAFETY: menu created, shown modally and destroyed here.
     unsafe {
         let menu = CreatePopupMenu().ok()?;
-        let texts: Vec<Vec<u16>> = items.iter().map(|i| wide(i.map(|x| x.1).unwrap_or(""))).collect();
+        let texts: Vec<Vec<u16>> = items.iter().map(|i| wide(&i.map(|x| x.1.replace('&', "&&")).unwrap_or_default())).collect();
         for (item, t) in items.iter().zip(&texts) {
             match item {
                 Some((id, _)) => {
@@ -185,5 +213,25 @@ pub fn text_icon(text: &str, size: i32, bg: u32, fg: u32) -> HICON {
         let _ = DeleteDC(dc);
         ReleaseDC(None, screen);
         icon
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_replaced_icon_stays_and_clicks_count_once() {
+        // A window number that does not exist: Windows refuses the icon, only the bookkeeping is tested.
+        let h = HWND(0x7FFF_FFF0 as *mut _);
+        let live = || LIVE.with_borrow(|l| l.len());
+        let mut tray = Some(TrayIcon::add(h, 1, 0x8201, HICON::default(), "a"));
+        assert!(is_echo(0x8201, 0x0205) && is_echo(0x8201, 0x0001_0202));
+        assert!(!is_echo(0x8201, 0x007B) && !is_echo(0x8201, 0x0400) && !is_echo(0x8202, 0x0205));
+        // What every tool does when Explorer has restarted.
+        tray = Some(TrayIcon::add(h, 1, 0x8201, HICON::default(), "a")).or(tray);
+        assert_eq!(live(), 1, "the new icon is still there");
+        drop(tray);
+        assert_eq!(live(), 0);
     }
 }

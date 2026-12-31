@@ -101,15 +101,19 @@ pub enum Action {
     Restart,
 }
 
-fn wait_for(h: SC_HANDLE, state: u32) {
+/// Waits up to ten seconds; an error when the service is in another state then.
+fn wait_for(h: SC_HANDLE, state: u32) -> Result<(), String> {
     for _ in 0..100 {
         let mut st = SERVICE_STATUS::default();
         // SAFETY: plain query.
-        if unsafe { QueryServiceStatus(h, &mut st) }.is_err() || st.dwCurrentState.0 == state {
-            return;
+        unsafe { QueryServiceStatus(h, &mut st) }.map_err(|e| e.message())?;
+        if st.dwCurrentState.0 == state {
+            return Ok(());
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
+    // "The service did not respond to the start or control request in a timely fashion", in the language of Windows.
+    Err(windows::core::Error::from(windows::Win32::Foundation::ERROR_SERVICE_REQUEST_TIMEOUT.to_hresult()).message())
 }
 
 /// Starts/stops a service and waits (up to ~10 s) for it to settle. Needs administrator rights.
@@ -121,12 +125,18 @@ pub fn control(name: &str, a: Action) -> Result<(), String> {
         let h = Sc(OpenServiceW(scm.0, PCWSTR(w.as_ptr()), SERVICE_START | SERVICE_STOP | SERVICE_QUERY_STATUS).map_err(|e| e.message())?);
         if matches!(a, Action::Stop | Action::Restart) {
             let mut st = SERVICE_STATUS::default();
-            ControlService(h.0, SERVICE_CONTROL_STOP, &mut st).map_err(|e| e.message())?;
-            wait_for(h.0, SERVICE_STOPPED.0);
+            match ControlService(h.0, SERVICE_CONTROL_STOP, &mut st) {
+                // Restarting a service that is stopped starts it.
+                Err(e) if matches!(a, Action::Restart) && e.code() == windows::Win32::Foundation::ERROR_SERVICE_NOT_ACTIVE.to_hresult() => {}
+                r => {
+                    r.map_err(|e| e.message())?;
+                    wait_for(h.0, SERVICE_STOPPED.0)?;
+                }
+            }
         }
         if matches!(a, Action::Start | Action::Restart) {
             StartServiceW(h.0, None).map_err(|e| e.message())?;
-            wait_for(h.0, SERVICE_RUNNING.0);
+            wait_for(h.0, SERVICE_RUNNING.0)?;
         }
     }
     Ok(())

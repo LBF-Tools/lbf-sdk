@@ -2,6 +2,7 @@
 
 ## Unreleased (after 0.1.0 on crates.io)
 
+- `lbf-win`: `protect`: private data in files, encrypted with the Windows account (DPAPI).
 - `lbf-archive`: `Reader` reads single files of an open zip, 7z or uncompressed tar in any order, in memory, with a size
   limit; for 7z the files after the requested one are kept (32 MB), so reading in order does not decode a block again
   each time. `detect` recognises tar by content (`.cbt`).

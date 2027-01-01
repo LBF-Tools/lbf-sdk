@@ -14,6 +14,7 @@ pub mod input;
 pub mod locale;
 pub mod os;
 pub mod process;
+pub mod protect;
 pub mod registry;
 pub mod services;
 pub mod wide;
